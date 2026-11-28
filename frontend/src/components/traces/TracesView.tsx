@@ -13,6 +13,7 @@ import {
   type ApiClient,
   type Trace,
 } from "@/lib/api/client";
+import { errorMessage } from "@/lib/api/errors";
 import {
   PAGE_SIZE,
   filtersToQuery,
@@ -69,7 +70,7 @@ export function TracesView({ client = defaultApi }: { client?: ApiClient }) {
         } else {
           setState({
             kind: "error",
-            message: error?.detail ?? `Request failed (${response.status})`,
+            message: errorMessage(error, response.status),
             requestId: response.headers.get("x-request-id") ?? undefined,
           });
         }

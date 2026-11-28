@@ -115,4 +115,31 @@ describe("TracesView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("table")).toBeInTheDocument();
   });
+
+  it("shows a FastAPI 422 validation error without crashing", async () => {
+    // Regression: `detail` is a list on 422, and the panel used to call
+    // `.replace` on it (TypeError: state.message.replace is not a function).
+    const validationError = {
+      detail: [
+        {
+          loc: ["query", "page_size"],
+          msg: "Input should be less than or equal to 100",
+          type: "less_than_equal",
+        },
+      ],
+    };
+    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json(validationError, { status: 422 }),
+    );
+    render(
+      <TracesView client={createApiClient({ baseUrl: "http://api", fetch })} />,
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(
+      within(alert).getByText(
+        "Invalid request: page_size: Input should be less than or equal to 100. Your filters were kept.",
+      ),
+    ).toBeInTheDocument();
+  });
 });
