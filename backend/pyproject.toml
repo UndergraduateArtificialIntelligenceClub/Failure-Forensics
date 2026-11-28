@@ -7,16 +7,18 @@ name = "failure-forensics-api"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
+    "alembic>=1.16,<2",
     "fastapi",
     "httpx",
     "psycopg[binary]>=3,<4",
     "pydantic-settings>=2,<3",
     "redis>=5,<9",
+    "sqlalchemy>=2,<3",
     "uvicorn",
 ]
 
 [project.optional-dependencies]
-dev = ["mypy", "pytest", "ruff"]
+dev = ["mypy", "pytest", "ruff", "testcontainers[postgres]>=4.15,<5"]
 
 [tool.setuptools.packages.find]
 include = ["app"]
