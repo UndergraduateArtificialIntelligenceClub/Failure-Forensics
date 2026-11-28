@@ -89,6 +89,7 @@ def test_mock_server_returns_frontend_trace_list_shape() -> None:
             {"name": "frontend"},
             201,
         ),
+        ("get", "/v1/projects/proj_demo", None, 200),
         ("delete", "/v1/projects/proj_demo/api-keys/key_demo", None, 204),
         ("post", f"/v1/traces/{TRACE_ID}/complete", None, 202),
         ("get", f"/v1/traces/{TRACE_ID}", None, 200),
@@ -143,3 +144,36 @@ def test_every_mvp_mock_operation_responds(
         response = client.request(method, path, json=body)
 
     assert response.status_code == expected_status, response.text
+
+
+def test_trace_detail_returns_spans_links_and_signals() -> None:
+    with TestClient(app) as client:
+        body = client.get(f"/v1/traces/{TRACE_ID}").json()
+
+    assert {"spans", "links", "signals"} <= body.keys()
+    assert body["signals"][0]["verdict"] == "pass"
+
+
+def test_diagnosis_detail_returns_claims_evidence_and_roles() -> None:
+    with TestClient(app) as client:
+        body = client.get("/v1/diagnoses/diag_demo").json()
+
+    assert body["claims"][0]["evidence_ids"] == [body["evidence"][0]["id"]]
+    assert body["span_roles"] == {body["root_cause_span_id"]: "root_cause"}
+    assert body["candidate_causes"][0]["span_id"] == body["root_cause_span_id"]
+
+
+def test_batch_over_one_hundred_traces_is_rejected() -> None:
+    trace = {
+        "trace_id": TRACE_ID,
+        "project": "demo",
+        "name": "rag-pipeline",
+        "started_at": "2026-11-27T12:00:00Z",
+        "ended_at": "2026-11-27T12:00:01Z",
+        "latency_ms": 1000,
+    }
+
+    with TestClient(app) as client:
+        response = client.post("/v1/ingest/batch", json={"traces": [trace] * 101})
+
+    assert response.status_code == 422

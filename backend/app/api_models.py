@@ -48,6 +48,39 @@ class SpanType(StrEnum):
     CUSTOM = "custom"
 
 
+class FeedbackStatus(StrEnum):
+    NONE = "none"
+    FLAGGED = "flagged"
+    REVIEWED = "reviewed"
+
+
+class SpanRole(StrEnum):
+    HEALTHY = "healthy"
+    ROOT_CAUSE = "root_cause"
+    PROPAGATED = "propagated"
+    DEGRADED = "degraded"
+    FAILED_OUTPUT = "failed_output"
+    UNKNOWN = "unknown"
+
+
+class Error(ApiModel):
+    """Shared error body for every non-validation error response."""
+
+    detail: str = Field(description="Human-readable error message")
+
+
+class HealthStatus(ApiModel):
+    status: Literal["ok"] = "ok"
+
+
+class ReadyStatus(ApiModel):
+    status: Literal["ready", "not_ready"] = "ready"
+    checks: dict[str, Literal["ok", "failed"]] = Field(
+        default_factory=dict,
+        description="Dependency check results keyed by dependency name",
+    )
+
+
 class ErrorDetails(ApiModel):
     type: str
     message: str
@@ -102,7 +135,7 @@ class IngestTrace(ApiModel):
     tags: dict[str, str] = Field(default_factory=dict)
 
 
-class TraceSpan(ApiModel):
+class Span(ApiModel):
     id: str
     trace_id: str
     parent_span_id: str | None = None
@@ -163,7 +196,7 @@ class ApiKeyCreated(ApiModel):
     key: str = Field(description="Secret returned once and never stored in plaintext")
 
 
-class TraceSummary(ApiModel):
+class Trace(ApiModel):
     id: str
     project_id: str
     external_trace_id: str | None = None
@@ -179,19 +212,40 @@ class TraceSummary(ApiModel):
     pipeline_version: str
     git_commit: str | None = None
     tags: dict[str, Any] = Field(default_factory=dict)
-    feedback_status: Literal["none", "flagged", "reviewed"] = "none"
+    feedback_status: FeedbackStatus = FeedbackStatus.NONE
 
 
-class TraceList(ApiModel):
-    items: list[TraceSummary]
+class TraceListResponse(ApiModel):
+    items: list[Trace]
     page: int
     page_size: int
     total: int
 
 
-class TraceDetail(TraceSummary):
-    spans: list[TraceSpan] = Field(default_factory=list)
+class QualitySignal(ApiModel):
+    id: str
+    trace_id: str
+    span_id: str | None = Field(
+        default=None, description="Null for trace-level signals"
+    )
+    detector_type: Literal[
+        "rule", "statistic", "decision_gate", "llm_judge", "user_flag"
+    ]
+    check_name: str
+    verdict: Literal["pass", "fail", "review", "unknown"]
+    score: float | None = None
+    confidence: float | None = Field(default=None, ge=0, le=1)
+    failure_family: str | None = None
+    failure_category: str | None = None
+    evidence_ids: list[str] = Field(default_factory=list)
+    evaluator_version: str
+    created_at: datetime
+
+
+class TraceDetail(Trace):
+    spans: list[Span] = Field(default_factory=list)
     links: list[SpanLink] = Field(default_factory=list)
+    signals: list[QualitySignal] = Field(default_factory=list)
 
 
 class CompleteTraceResponse(ApiModel):
@@ -249,11 +303,53 @@ class DiagnosisList(ApiModel):
     total: int
 
 
+class CandidateCause(ApiModel):
+    span_id: str
+    score: float = Field(ge=0, le=1)
+    rationale: str
+
+
+class DiagnosisClaim(ApiModel):
+    id: str
+    diagnosis_id: str
+    text: str
+    evidence_ids: list[str] = Field(default_factory=list)
+    status: Literal["supported", "inference", "unsupported_removed"]
+
+
+class EvidenceRef(ApiModel):
+    id: str
+    trace_id: str
+    span_id: str | None = None
+    source_type: Literal[
+        "span_input",
+        "span_output",
+        "document",
+        "tool_response",
+        "quality_signal",
+        "rule_result",
+        "metadata",
+    ]
+    field_path: str | None = None
+    object_ref: str | None = None
+    excerpt_or_summary: str
+    content_hash: str = Field(description="sha256 of the cited content")
+
+
 class DiagnosisDetail(DiagnosisSummary):
+    analysis_job_id: str | None = None
     root_cause_span_id: str
+    candidate_causes: list[CandidateCause] = Field(default_factory=list)
     explanation: str
     propagation_path: list[str]
+    span_roles: dict[str, SpanRole] = Field(
+        default_factory=dict, description="Role of each span keyed by span id"
+    )
+    claims: list[DiagnosisClaim] = Field(default_factory=list)
+    evidence: list[EvidenceRef] = Field(default_factory=list)
     grounded: bool
+    analysis_version: str | None = None
+    created_at: datetime | None = None
 
 
 class FeedbackCreate(ApiModel):

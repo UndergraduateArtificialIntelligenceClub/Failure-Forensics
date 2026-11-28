@@ -72,6 +72,32 @@
         "title": "ApiKeyCreated",
         "type": "object"
       },
+      "CandidateCause": {
+        "additionalProperties": false,
+        "properties": {
+          "rationale": {
+            "title": "Rationale",
+            "type": "string"
+          },
+          "score": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Score",
+            "type": "number"
+          },
+          "span_id": {
+            "title": "Span Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "span_id",
+          "score",
+          "rationale"
+        ],
+        "title": "CandidateCause",
+        "type": "object"
+      },
       "CompleteTraceResponse": {
         "additionalProperties": false,
         "properties": {
@@ -188,14 +214,110 @@
         "title": "DatasetList",
         "type": "object"
       },
+      "DiagnosisClaim": {
+        "additionalProperties": false,
+        "properties": {
+          "diagnosis_id": {
+            "title": "Diagnosis Id",
+            "type": "string"
+          },
+          "evidence_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence Ids",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "supported",
+              "inference",
+              "unsupported_removed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "diagnosis_id",
+          "text",
+          "status"
+        ],
+        "title": "DiagnosisClaim",
+        "type": "object"
+      },
       "DiagnosisDetail": {
         "additionalProperties": false,
         "properties": {
+          "analysis_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis Job Id"
+          },
+          "analysis_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis Version"
+          },
+          "candidate_causes": {
+            "items": {
+              "$ref": "#/components/schemas/CandidateCause"
+            },
+            "title": "Candidate Causes",
+            "type": "array"
+          },
+          "claims": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosisClaim"
+            },
+            "title": "Claims",
+            "type": "array"
+          },
           "confidence": {
             "maximum": 1.0,
             "minimum": 0.0,
             "title": "Confidence",
             "type": "number"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceRef"
+            },
+            "title": "Evidence",
+            "type": "array"
           },
           "explanation": {
             "title": "Explanation",
@@ -241,6 +363,14 @@
           "root_cause_span_id": {
             "title": "Root Cause Span Id",
             "type": "string"
+          },
+          "span_roles": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SpanRole"
+            },
+            "description": "Role of each span keyed by span id",
+            "title": "Span Roles",
+            "type": "object"
           },
           "trace_id": {
             "title": "Trace Id",
@@ -345,6 +475,22 @@
           "human_status"
         ],
         "title": "DiagnosisSummary",
+        "type": "object"
+      },
+      "Error": {
+        "additionalProperties": false,
+        "description": "Shared error body for every non-validation error response.",
+        "properties": {
+          "detail": {
+            "description": "Human-readable error message",
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "Error",
         "type": "object"
       },
       "ErrorDetails": {
@@ -469,6 +615,83 @@
         "title": "EvalCaseCreate",
         "type": "object"
       },
+      "EvidenceRef": {
+        "additionalProperties": false,
+        "properties": {
+          "content_hash": {
+            "description": "sha256 of the cited content",
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "excerpt_or_summary": {
+            "title": "Excerpt Or Summary",
+            "type": "string"
+          },
+          "field_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field Path"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "object_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Object Ref"
+          },
+          "source_type": {
+            "enum": [
+              "span_input",
+              "span_output",
+              "document",
+              "tool_response",
+              "quality_signal",
+              "rule_result",
+              "metadata"
+            ],
+            "title": "Source Type",
+            "type": "string"
+          },
+          "span_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Span Id"
+          },
+          "trace_id": {
+            "title": "Trace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "trace_id",
+          "source_type",
+          "excerpt_or_summary",
+          "content_hash"
+        ],
+        "title": "EvidenceRef",
+        "type": "object"
+      },
       "Feedback": {
         "additionalProperties": false,
         "properties": {
@@ -544,6 +767,15 @@
         ],
         "title": "FeedbackCreate",
         "type": "object"
+      },
+      "FeedbackStatus": {
+        "enum": [
+          "none",
+          "flagged",
+          "reviewed"
+        ],
+        "title": "FeedbackStatus",
+        "type": "string"
       },
       "Flag": {
         "additionalProperties": false,
@@ -632,6 +864,19 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HealthStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "const": "ok",
+            "default": "ok",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "HealthStatus",
         "type": "object"
       },
       "IngestBatchRequest": {
@@ -1100,107 +1345,54 @@
         "title": "ProjectCreate",
         "type": "object"
       },
-      "SpanLink": {
+      "QualitySignal": {
         "additionalProperties": false,
         "properties": {
-          "from_span_id": {
-            "title": "From Span Id",
+          "check_name": {
+            "title": "Check Name",
             "type": "string"
           },
-          "relation": {
-            "default": "consumes_output_of",
+          "confidence": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "detector_type": {
             "enum": [
-              "consumes_output_of",
-              "retries",
-              "follows"
+              "rule",
+              "statistic",
+              "decision_gate",
+              "llm_judge",
+              "user_flag"
             ],
-            "title": "Relation",
+            "title": "Detector Type",
             "type": "string"
           },
-          "to_span_id": {
-            "title": "To Span Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "from_span_id",
-          "to_span_id"
-        ],
-        "title": "SpanLink",
-        "type": "object"
-      },
-      "SpanStatus": {
-        "enum": [
-          "ok",
-          "error",
-          "timeout",
-          "cancelled"
-        ],
-        "title": "SpanStatus",
-        "type": "string"
-      },
-      "SpanType": {
-        "enum": [
-          "llm",
-          "retrieval",
-          "reranker",
-          "tool",
-          "agent",
-          "transform",
-          "guardrail",
-          "custom"
-        ],
-        "title": "SpanType",
-        "type": "string"
-      },
-      "TraceDetail": {
-        "additionalProperties": false,
-        "properties": {
-          "ended_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ended At"
-          },
-          "estimated_cost_usd": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Estimated Cost Usd"
-          },
-          "external_trace_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "External Trace Id"
-          },
-          "feedback_status": {
-            "default": "none",
-            "enum": [
-              "none",
-              "flagged",
-              "reviewed"
-            ],
-            "title": "Feedback Status",
+          "evaluator_version": {
+            "title": "Evaluator Version",
             "type": "string"
           },
-          "git_commit": {
+          "evidence_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence Ids",
+            "type": "array"
+          },
+          "failure_category": {
             "anyOf": [
               {
                 "type": "string"
@@ -1209,73 +1401,24 @@
                 "type": "null"
               }
             ],
-            "title": "Git Commit"
+            "title": "Failure Category"
           },
-          "health": {
-            "$ref": "#/components/schemas/TraceHealth"
+          "failure_family": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Family"
           },
           "id": {
             "title": "Id",
             "type": "string"
           },
-          "links": {
-            "items": {
-              "$ref": "#/components/schemas/SpanLink"
-            },
-            "title": "Links",
-            "type": "array"
-          },
-          "pipeline_version": {
-            "title": "Pipeline Version",
-            "type": "string"
-          },
-          "project_id": {
-            "title": "Project Id",
-            "type": "string"
-          },
-          "root_span_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Root Span Id"
-          },
-          "spans": {
-            "items": {
-              "$ref": "#/components/schemas/TraceSpan"
-            },
-            "title": "Spans",
-            "type": "array"
-          },
-          "started_at": {
-            "format": "date-time",
-            "title": "Started At",
-            "type": "string"
-          },
-          "status": {
-            "$ref": "#/components/schemas/TraceStatus"
-          },
-          "tags": {
-            "additionalProperties": true,
-            "title": "Tags",
-            "type": "object"
-          },
-          "total_input_tokens": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Total Input Tokens"
-          },
-          "total_latency_ms": {
+          "score": {
             "anyOf": [
               {
                 "type": "number"
@@ -1284,74 +1427,76 @@
                 "type": "null"
               }
             ],
-            "title": "Total Latency Ms"
+            "title": "Score"
           },
-          "total_output_tokens": {
+          "span_id": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Total Output Tokens"
+            "description": "Null for trace-level signals",
+            "title": "Span Id"
+          },
+          "trace_id": {
+            "title": "Trace Id",
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "pass",
+              "fail",
+              "review",
+              "unknown"
+            ],
+            "title": "Verdict",
+            "type": "string"
           }
         },
         "required": [
           "id",
-          "project_id",
-          "started_at",
-          "status",
-          "health",
-          "pipeline_version"
+          "trace_id",
+          "detector_type",
+          "check_name",
+          "verdict",
+          "evaluator_version",
+          "created_at"
         ],
-        "title": "TraceDetail",
+        "title": "QualitySignal",
         "type": "object"
       },
-      "TraceHealth": {
-        "enum": [
-          "healthy",
-          "degraded",
-          "failed",
-          "unknown"
-        ],
-        "title": "TraceHealth",
-        "type": "string"
-      },
-      "TraceList": {
+      "ReadyStatus": {
         "additionalProperties": false,
         "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/TraceSummary"
+          "checks": {
+            "additionalProperties": {
+              "enum": [
+                "ok",
+                "failed"
+              ],
+              "type": "string"
             },
-            "title": "Items",
-            "type": "array"
+            "description": "Dependency check results keyed by dependency name",
+            "title": "Checks",
+            "type": "object"
           },
-          "page": {
-            "title": "Page",
-            "type": "integer"
-          },
-          "page_size": {
-            "title": "Page Size",
-            "type": "integer"
-          },
-          "total": {
-            "title": "Total",
-            "type": "integer"
+          "status": {
+            "default": "ready",
+            "enum": [
+              "ready",
+              "not_ready"
+            ],
+            "title": "Status",
+            "type": "string"
           }
         },
-        "required": [
-          "items",
-          "page",
-          "page_size",
-          "total"
-        ],
-        "title": "TraceList",
+        "title": "ReadyStatus",
         "type": "object"
       },
-      "TraceSpan": {
+      "Span": {
         "additionalProperties": false,
         "properties": {
           "attributes": {
@@ -1576,19 +1721,75 @@
           "started_at",
           "status"
         ],
-        "title": "TraceSpan",
+        "title": "Span",
         "type": "object"
       },
-      "TraceStatus": {
+      "SpanLink": {
+        "additionalProperties": false,
+        "properties": {
+          "from_span_id": {
+            "title": "From Span Id",
+            "type": "string"
+          },
+          "relation": {
+            "default": "consumes_output_of",
+            "enum": [
+              "consumes_output_of",
+              "retries",
+              "follows"
+            ],
+            "title": "Relation",
+            "type": "string"
+          },
+          "to_span_id": {
+            "title": "To Span Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_span_id",
+          "to_span_id"
+        ],
+        "title": "SpanLink",
+        "type": "object"
+      },
+      "SpanRole": {
+        "enum": [
+          "healthy",
+          "root_cause",
+          "propagated",
+          "degraded",
+          "failed_output",
+          "unknown"
+        ],
+        "title": "SpanRole",
+        "type": "string"
+      },
+      "SpanStatus": {
         "enum": [
           "ok",
           "error",
-          "incomplete"
+          "timeout",
+          "cancelled"
         ],
-        "title": "TraceStatus",
+        "title": "SpanStatus",
         "type": "string"
       },
-      "TraceSummary": {
+      "SpanType": {
+        "enum": [
+          "llm",
+          "retrieval",
+          "reranker",
+          "tool",
+          "agent",
+          "transform",
+          "guardrail",
+          "custom"
+        ],
+        "title": "SpanType",
+        "type": "string"
+      },
+      "Trace": {
         "additionalProperties": false,
         "properties": {
           "ended_at": {
@@ -1626,14 +1827,8 @@
             "title": "External Trace Id"
           },
           "feedback_status": {
-            "default": "none",
-            "enum": [
-              "none",
-              "flagged",
-              "reviewed"
-            ],
-            "title": "Feedback Status",
-            "type": "string"
+            "$ref": "#/components/schemas/FeedbackStatus",
+            "default": "none"
           },
           "git_commit": {
             "anyOf": [
@@ -1727,8 +1922,216 @@
           "health",
           "pipeline_version"
         ],
-        "title": "TraceSummary",
+        "title": "Trace",
         "type": "object"
+      },
+      "TraceDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "estimated_cost_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Cost Usd"
+          },
+          "external_trace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Trace Id"
+          },
+          "feedback_status": {
+            "$ref": "#/components/schemas/FeedbackStatus",
+            "default": "none"
+          },
+          "git_commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Commit"
+          },
+          "health": {
+            "$ref": "#/components/schemas/TraceHealth"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/SpanLink"
+            },
+            "title": "Links",
+            "type": "array"
+          },
+          "pipeline_version": {
+            "title": "Pipeline Version",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "root_span_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Root Span Id"
+          },
+          "signals": {
+            "items": {
+              "$ref": "#/components/schemas/QualitySignal"
+            },
+            "title": "Signals",
+            "type": "array"
+          },
+          "spans": {
+            "items": {
+              "$ref": "#/components/schemas/Span"
+            },
+            "title": "Spans",
+            "type": "array"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TraceStatus"
+          },
+          "tags": {
+            "additionalProperties": true,
+            "title": "Tags",
+            "type": "object"
+          },
+          "total_input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Input Tokens"
+          },
+          "total_latency_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Latency Ms"
+          },
+          "total_output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Output Tokens"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "started_at",
+          "status",
+          "health",
+          "pipeline_version"
+        ],
+        "title": "TraceDetail",
+        "type": "object"
+      },
+      "TraceHealth": {
+        "enum": [
+          "healthy",
+          "degraded",
+          "failed",
+          "unknown"
+        ],
+        "title": "TraceHealth",
+        "type": "string"
+      },
+      "TraceListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Trace"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "page_size",
+          "total"
+        ],
+        "title": "TraceListResponse",
+        "type": "object"
+      },
+      "TraceStatus": {
+        "enum": [
+          "ok",
+          "error",
+          "incomplete"
+        ],
+        "title": "TraceStatus",
+        "type": "string"
       },
       "ValidationError": {
         "properties": {
@@ -1788,28 +2191,20 @@
   "paths": {
     "/health": {
       "get": {
+        "description": "Liveness probe. Does not require authentication.",
         "operationId": "health_health_get",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "title": "Response Health Health Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/HealthStatus"
                 }
               }
             },
             "description": "Successful Response"
           }
         },
-        "security": [
-          {
-            "ApiKeyAuth": []
-          }
-        ],
         "summary": "Health",
         "tags": [
           "service"
@@ -1818,28 +2213,30 @@
     },
     "/ready": {
       "get": {
+        "description": "Readiness probe with dependency checks. Does not require authentication.",
         "operationId": "ready_ready_get",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "title": "Response Ready Ready Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ReadyStatus"
                 }
               }
             },
             "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadyStatus"
+                }
+              }
+            },
+            "description": "A dependency check failed"
           }
         },
-        "security": [
-          {
-            "ApiKeyAuth": []
-          }
-        ],
         "summary": "Ready",
         "tags": [
           "service"
@@ -1885,6 +2282,16 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked API key"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -1928,6 +2335,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked API key"
           },
           "422": {
             "content": {
@@ -1990,6 +2407,16 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked API key"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -2014,6 +2441,7 @@
     },
     "/v1/diagnoses/{diagnosis_id}": {
       "get": {
+        "description": "Diagnosis with candidate causes, span roles, claims and evidence.",
         "operationId": "get_diagnosis_v1_diagnoses__diagnosis_id__get",
         "parameters": [
           {
@@ -2036,6 +2464,26 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked API key"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The resource does not exist in this project"
           },
           "422": {
             "content": {
@@ -2094,6 +2542,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked API key"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The resource does not exist in this project"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -2140,6 +2608,16 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked API key"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -2164,6 +2642,7 @@
     },
     "/v1/ingest/batch": {
       "post": {
+        "description": "Idempotent upsert of traces, spans and links, keyed by ``trace_id``.\n\nA batch holds 1 to 100 traces. More than 100 traces fails validation with\n422. A body over the byte size limit is rejected with 413 before parsing.",
         "operationId": "ingest_batch_v1_ingest_batch_post",
         "requestBody": {
           "content": {
@@ -2185,6 +2664,26 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked API key"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Request body exceeds the ingest size limit"
           },
           "422": {
             "content": {
@@ -2233,6 +2732,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked API key"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The resource does not exist in this project"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -2279,6 +2798,16 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked API key"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -2296,6 +2825,74 @@
           }
         ],
         "summary": "Create Project",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}": {
+      "get": {
+        "description": "Project details and settings.",
+        "operationId": "get_project_v1_projects__project_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked API key"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The resource does not exist in this project"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Get Project",
         "tags": [
           "projects"
         ]
@@ -2335,6 +2932,26 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked API key"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The resource does not exist in this project"
           },
           "422": {
             "content": {
@@ -2384,6 +3001,26 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked API key"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The resource does not exist in this project"
           },
           "422": {
             "content": {
@@ -2538,11 +3175,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TraceList"
+                  "$ref": "#/components/schemas/TraceListResponse"
                 }
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked API key"
           },
           "422": {
             "content": {
@@ -2568,6 +3215,7 @@
     },
     "/v1/traces/{trace_id}": {
       "get": {
+        "description": "Trace detail with spans, links and quality signals.",
         "operationId": "get_trace_v1_traces__trace_id__get",
         "parameters": [
           {
@@ -2590,6 +3238,26 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked API key"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The resource does not exist in this project"
           },
           "422": {
             "content": {
@@ -2648,6 +3316,26 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked API key"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The resource does not exist in this project"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -2694,6 +3382,26 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked API key"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The resource does not exist in this project"
           },
           "422": {
             "content": {
@@ -2751,6 +3459,26 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing, invalid or revoked API key"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The resource does not exist in this project"
           },
           "422": {
             "content": {
