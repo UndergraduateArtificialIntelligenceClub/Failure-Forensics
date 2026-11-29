@@ -13,7 +13,11 @@ from redis.retry import Retry
 
 from app.config import Settings
 
+#KAN-39: importing router for connecting to the ingest.py file:
+from app.ingest import router as ingest_router
+
 app = FastAPI(title="Failure Forensics API")
+app.include_router(ingest_router) # KAN-39: Register POST /v1/ingest/batch endpoint
 logger = logging.getLogger("failure_forensics")
 
 
