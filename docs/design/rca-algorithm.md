@@ -202,7 +202,26 @@ Nine fixtures, six RAG and three document. Each has an expected root cause, cate
 
 The signals in the fixtures are hand-written stand-ins for detector output, so RCA can be tested before T4's detectors land.
 
-`backend/tests/test_rca_fixtures.py` validates all nine fixtures, their IDs, links, dotted component keys, taxonomy values, expected paths and span roles. It also locks the pass-only badness rule used by `doc-01`. The real RCA implementation is KAN-59 and KAN-81, with algorithm result tests expanded by KAN-45.
+`backend/tests/test_rca_fixtures.py` validates all nine fixtures, their IDs, links, dotted component keys, taxonomy values, expected paths and span roles. It also locks the pass-only badness rule used by `doc-01`.
+
+### RCA interface and expected results (KAN-45)
+
+`backend/app/forensics/rca.py` fixes the engine's interface so the expected results can be tested before the engine exists:
+
+```python
+from app.forensics.rca import RcaVersion, analyze_trace
+
+result = analyze_trace(trace, version=RcaVersion.V1)  # RcaTrace in, RcaResult out
+```
+
+| Type | Holds |
+|---|---|
+| `RcaTrace` | `trace_id`, `root_span_id`, and tuples of `RcaSpan`, `RcaLink`, `RcaSignal` and `RcaFlag`. Rejects duplicate span IDs and references to unknown spans. |
+| `RcaSpan` | `span_id`, `parent_span_id`, `component_key`, `span_type`, `status`, `started_at`, `ended_at`. It has the fields the data-flow graph reads, so it can go straight into `build_data_flow_graph`. |
+| `RcaSignal` | `detector_type`, `check_name`, `verdict`, `confidence`, `score` and an optional taxonomy family and category. `span_id` is None for a trace-level signal. |
+| `RcaResult` | The output fields listed under [Inputs and output](#inputs-and-output): `status`, root cause span and component key, family, category, `confidence`, `link_source`, `propagation_path` and `span_roles` (both by span ID), `candidate_causes`. |
+
+`analyze_trace` raises `NotImplementedError` until KAN-59 (v0) and KAN-81 (v1) implement it. `backend/tests/test_rca_expected_results.py` already runs it on all nine fixtures under both versions and reports xfail until then. The cases start asserting as soon as a version is implemented. The fixture README explains the rules and how to add a fixture.
 
 ## Interfaces with other roles
 

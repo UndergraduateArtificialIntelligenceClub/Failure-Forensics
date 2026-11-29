@@ -43,10 +43,52 @@ One JSON object per file, `fixture_format: 1`.
 
 IDs, timestamps and costs are made up but consistent. Trace IDs are 32 hex characters and span IDs are 16, matching OpenTelemetry. All data is synthetic.
 
-## Automated validation and KAN-45
+## Tests that use these files
 
-`backend/tests/test_rca_fixtures.py` already validates the fixture contract, identifiers, links, taxonomy, expected paths and roles. KAN-45 adds assertions against the RCA implementation itself:
+| File | What it does |
+|---|---|
+| `backend/tests/test_rca_fixtures.py` | Checks the raw JSON: IDs, links, dotted component keys, taxonomy values, expected paths and roles. |
+| `backend/tests/rca_fixture_support.py` | Loads a fixture into an `RcaTrace` (the RCA engine's input) and an `ExpectedRca`, and compares an `RcaResult` with the expectation. Not a test file itself. |
+| `backend/tests/test_rca_fixture_loader.py` | Every fixture loads without losing a record, and a broken file fails with a message naming the file and field. |
+| `backend/tests/test_rca_expected_results.py` | Runs `analyze_trace` on every fixture with RCA v0 and v1 and checks the result. Also tests the comparison code itself. |
 
-- For RCA v0, assert only `status` and `root_cause_component`, and mark fixtures with `min_rca_version: v1` as `xfail`.
-- For RCA v1, assert `status`, the root cause fields, the category and `propagation_path` exactly. Assert `link_source` and that confidence falls in `confidence_range`.
-- `span_roles` for `propagated` versus `degraded` depends on the provisional threshold ε, so expect to update those two values when the thresholds are tuned (KAN-117).
+Run them with `cd backend && pytest tests/test_rca_*.py`.
+
+### Loading a fixture
+
+```python
+from rca_fixture_support import FIXTURE_DIR, load_fixture
+
+from app.forensics.rca import RcaVersion
+
+fixture = load_fixture(FIXTURE_DIR / "rag-01-reranker-demotes-relevant-doc.json")
+fixture.trace  # RcaTrace: spans, links, signals, flags
+fixture.expected.root_cause_component  # "rag.reranker"
+fixture.span_id_for("rag.reranker")  # the span ID behind a component key
+fixture.applies_to(RcaVersion.V0)  # False: this one needs v1
+```
+
+The loader converts the data-model field names used in the JSON (`id`, `type`) into the RCA input types (`span_id`, `span_type`). Enum values are checked against the taxonomy and the RCA enums, and timestamps must carry a timezone. Anything wrong raises `FixtureFormatError`, starting with the file name.
+
+### What gets checked
+
+`compare(fixture, result, version)` returns a list of problems, empty when the result matches:
+
+- **RCA v0** is checked on `status` and the root-cause component only.
+- **RCA v1** is also checked on the root cause's span type, family, category, `propagation_path` and every span role. Unless the expected status is `no_failure`, it is checked on `link_source` and on confidence falling inside `confidence_range` (bounds included).
+- Either way, `root_cause_component_key` must agree with `root_cause_span_id`.
+
+### Before and after the engine exists
+
+`analyze_trace` raises `NotImplementedError` until KAN-59 (v0) and KAN-81 (v1) land, and the engine tests report as **xfail** with the story that will fix them. Once a version is implemented, its tests start asserting with no change to the test file.
+
+A fixture whose `min_rca_version` is later than the version under test is marked `xfail(strict=True)`. Today that is every fixture except rag-04 and rag-05 under v0. If v0 ever gets one of those right, the test fails as **XPASS**, which means that fixture's `min_rca_version` should be lowered to `v0`.
+
+`span_roles` for `propagated` versus `degraded` depends on the provisional threshold ε. Expect to update those two values when the thresholds are tuned (KAN-117).
+
+### Adding a fixture
+
+1. Copy the closest existing file and give it a new `fixture_id`, which must match the file name.
+2. Keep component keys dotted and unique within the file, and give every component a role in `expected.span_roles`.
+3. Set `min_rca_version` to `v0` only if the root cause has an explicit `error` or `timeout` status.
+4. Run `pytest tests/test_rca_*.py`. The loader and `test_rca_fixtures.py` catch format mistakes. The comparison self-tests confirm the expectation is consistent.
