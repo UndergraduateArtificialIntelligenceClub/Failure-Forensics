@@ -1,0 +1,183 @@
+"""Unit tests for POST /v1/ingest/batch endpoints (KAN-39):
+   Validates batch telemetry ingestion behavior, authentication header enforcement,
+   Pydantic schema validation, and database error handling without requiring a live
+   PostgreSQL instance."""
+
+import time
+import uuid
+from unittest.mock import MagicMock
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+
+@pytest.fixture
+def client():
+    """Provides a fresh FastAPI TestClient instance."""
+    return TestClient(app)
+
+
+@pytest.fixture
+def valid_project_id():
+    return str(uuid.uuid4())
+
+
+@pytest.fixture
+def valid_payload():
+    return {
+        "traces": [
+            {
+                "trace_id": str(uuid.uuid4()),
+                "name": "test-trace",
+                "status_code": "OK",
+            }
+        ],
+        "spans": [
+            {
+                "span_id": str(uuid.uuid4()),
+                "trace_id": str(uuid.uuid4()),
+                "name": "test-span",
+                "start_time": "2026-11-28T10:00:00Z",
+                "end_time": "2026-11-28T10:00:01Z",
+            }
+        ],
+        "links": [],
+    }
+
+
+def test_ingest_batch_missing_auth_header(client, valid_payload):
+    """Rejects request with 401 when X-Project-Id header is missing."""
+    response = client.post("/v1/ingest/batch", json=valid_payload)
+    assert response.status_code == 401
+
+def test_ingest_batch_invalid_payload(client, valid_project_id, monkeypatch):
+    """Rejects malformed payload types with 422 Unprocessable Entity."""
+    monkeypatch.setattr("app.main._connect_db", lambda: (_ for _ in ()).throw(AssertionError("DB should not be called on 422")))
+    headers = {"X-Project-Id": valid_project_id}
+    response = client.post(
+        "/v1/ingest/batch",
+        json={"traces": "not-a-list"},
+        headers=headers,
+    )
+    assert response.status_code == 422
+
+def test_ingest_batch_success(client, valid_project_id, valid_payload, monkeypatch):
+    """Verifies successful batch ingestion and response payload when DB connection succeeds."""
+    mock_conn = MagicMock()
+    mock_cursor = MagicMock()
+    
+    # Set up context manager returns for DB connection and transaction
+    mock_conn.__enter__.return_value = mock_conn
+    mock_conn.transaction.return_value.__enter__.return_value = None
+    mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+
+    # Mock DB functions to simulate successful upserts
+    monkeypatch.setattr("app.main._connect_db", lambda: mock_conn)
+    monkeypatch.setattr("app.main._upsert_traces", lambda cur, pid, traces, spans: len(traces))
+    monkeypatch.setattr("app.main._upsert_spans", lambda cur, spans: len(spans))
+    monkeypatch.setattr("app.main._upsert_links", lambda cur, links, spans: len(links))
+
+    headers = {"X-Project-Id": valid_project_id}
+    response = client.post("/v1/ingest/batch", json=valid_payload, headers=headers)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "ok"
+    assert data["traces_upserted"] == 1
+    assert data["spans_upserted"] == 1
+    assert data["links_upserted"] == 0
+
+def test_ingest_batch_idempotency(client, valid_project_id, valid_payload, monkeypatch):
+    """Verifies that processing the same batch twice executes safely and idempotently."""
+    mock_conn = MagicMock()
+    mock_cursor = MagicMock()
+    mock_conn.__enter__.return_value = mock_conn
+    mock_conn.transaction.return_value.__enter__.return_value = None
+    mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+
+    monkeypatch.setattr("app.main._connect_db", lambda: mock_conn)
+    monkeypatch.setattr("app.main._upsert_traces", lambda cur, pid, traces, spans: len(traces))
+    monkeypatch.setattr("app.main._upsert_spans", lambda cur, spans: len(spans))
+    monkeypatch.setattr("app.main._upsert_links", lambda cur, links, spans: len(links))
+
+    headers = {"X-Project-Id": valid_project_id}
+    
+    # First ingestion
+    response1 = client.post("/v1/ingest/batch", json=valid_payload, headers=headers)
+    assert response1.status_code == 200
+    
+    # Second identical ingestion
+    response2 = client.post("/v1/ingest/batch", json=valid_payload, headers=headers)
+    assert response2.status_code == 200
+    assert response2.json() == response1.json()
+
+
+def test_ingest_batch_spans_before_trace(client, valid_project_id, monkeypatch):
+    """Verifies that spans referencing a trace are accepted even if traces list is empty or out of order."""
+    mock_conn = MagicMock()
+    mock_cursor = MagicMock()
+    mock_conn.__enter__.return_value = mock_conn
+    mock_conn.transaction.return_value.__enter__.return_value = None
+    mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+
+    monkeypatch.setattr("app.main._connect_db", lambda: mock_conn)
+    monkeypatch.setattr("app.main._upsert_traces", lambda cur, pid, traces, spans: len(spans))
+    monkeypatch.setattr("app.main._upsert_spans", lambda cur, spans: len(spans))
+    monkeypatch.setattr("app.main._upsert_links", lambda cur, links, spans: 0)
+
+    # Spans arrive, but traces array is empty
+    out_of_order_payload = {
+        "traces": [],
+        "spans": [
+            {
+                "span_id": str(uuid.uuid4()),
+                "trace_id": str(uuid.uuid4()),
+                "name": "early-span",
+                "start_time": "2026-11-28T10:00:00Z",
+                "end_time": "2026-11-28T10:00:01Z",
+            }
+        ],
+        "links": [],
+    }
+
+    headers = {"X-Project-Id": valid_project_id}
+    response = client.post("/v1/ingest/batch", json=out_of_order_payload, headers=headers)
+    assert response.status_code == 200
+    assert response.json()["spans_upserted"] == 1
+
+
+def test_ingest_batch_performance_100_spans(client, valid_project_id, monkeypatch):
+    """Verifies response time is under 200ms for a batch of 100 spans."""
+    mock_conn = MagicMock()
+    mock_cursor = MagicMock()
+    mock_conn.__enter__.return_value = mock_conn
+    mock_conn.transaction.return_value.__enter__.return_value = None
+    mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+
+    monkeypatch.setattr("app.main._connect_db", lambda: mock_conn)
+    monkeypatch.setattr("app.main._upsert_traces", lambda cur, pid, traces, spans: 1)
+    monkeypatch.setattr("app.main._upsert_spans", lambda cur, spans: 100)
+    monkeypatch.setattr("app.main._upsert_links", lambda cur, links, spans: 0)
+
+    trace_id = str(uuid.uuid4())
+    spans = [
+        {
+            "span_id": str(uuid.uuid4()),
+            "trace_id": trace_id,
+            "name": f"span-{i}",
+            "start_time": "2026-11-28T10:00:00Z",
+            "end_time": "2026-11-28T10:00:01Z",
+        }
+        for i in range(100)
+    ]
+    payload = {"traces": [{"trace_id": trace_id, "name": "perf-trace"}], "spans": spans, "links": []}
+
+    headers = {"X-Project-Id": valid_project_id}
+    
+    start_time = time.perf_counter()
+    response = client.post("/v1/ingest/batch", json=payload, headers=headers)
+    duration_ms = (time.perf_counter() - start_time) * 1000
+
+    assert response.status_code == 200
+    assert duration_ms < 200

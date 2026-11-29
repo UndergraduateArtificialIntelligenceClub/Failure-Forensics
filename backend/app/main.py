@@ -13,11 +13,22 @@ from redis.retry import Retry
 
 from app.config import Settings
 
-#KAN-39: importing router for connecting to the ingest.py file:
-from app.ingest import router as ingest_router
+""" KAN-39: imports added for post v1/ingest/batch """ 
+import uuid
+from fastapi import Depends, HTTPException, status
+import psycopg
+
+from app.ingest import (
+    _connect_db,
+    _resolve_project_id,
+    _upsert_links,
+    _upsert_spans,
+    _upsert_traces,
+)
+from app.ingest_models import BatchIngestRequest, BatchIngestResponse
+""" End of import list for KAN-39 """ 
 
 app = FastAPI(title="Failure Forensics API")
-app.include_router(ingest_router) # KAN-39: Register POST /v1/ingest/batch endpoint
 logger = logging.getLogger("failure_forensics")
 
 
@@ -81,6 +92,33 @@ def check_minio(settings: Settings) -> bool:
     except (httpx.RequestError, httpx.InvalidURL):
         return False
 
+"""(KAN-39): Endpoint added """
+@app.post("/v1/ingest/batch", response_model=BatchIngestResponse)
+def ingest_batch(
+    payload: BatchIngestRequest,
+    project_id: uuid.UUID = Depends(_resolve_project_id),
+) -> BatchIngestResponse:
+    """Ingest a batch of traces, spans, and links idempotently within one transaction."""
+    try:
+        with _connect_db() as conn:
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    traces_upserted = _upsert_traces(cur, project_id, payload.traces, payload.spans)
+                    spans_upserted = _upsert_spans(cur, payload.spans)
+                    links_upserted = _upsert_links(cur, payload.links, payload.spans)
+    except psycopg.Error as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database ingestion failed",
+        ) from exc
+
+    return BatchIngestResponse(
+        status="ok",
+        traces_upserted=traces_upserted,
+        spans_upserted=spans_upserted,
+        links_upserted=links_upserted,
+    )
+"""End of Endpoint addition"""
 
 @app.get("/health")
 def health() -> dict[str, str]:
