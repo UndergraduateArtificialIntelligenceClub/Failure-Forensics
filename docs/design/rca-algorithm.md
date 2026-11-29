@@ -70,12 +70,15 @@ All numbers are first guesses. They get tuned on the dev split only ([KAN-117](h
 | Fallback edge confidence | 0.5 | Confidence of an inferred edge |
 | Detector weights | rule 1.0, statistic 0.6, decision_gate 0.8, llm_judge 0.8, user_flag 1.0 | How much each detector type counts |
 
+In code these are `RcaParameters` (all but the detector weights, which arrive with v1). It rejects values outside 0 to 1, and orders that make no sense: ε must be below θ, the candidate minimum and τ must not exceed θ, and τ must be above 0. τ ≤ θ matters because a root cause has to count as bad to start a propagation path.
+
 ## Algorithm
 
 ### Step 1. Validate the trace
 
-- Index spans by ID. A span whose `parent_span_id` is missing stays in the trace, and the result records a warning.
-- If the links contain a cycle, drop the lowest-confidence edge in the cycle and record a warning. If the edges tie, drop the edge into the span that started first.
+- Index spans by ID. A span whose `parent_span_id` is missing stays in the trace as a top-level span, and the result records a warning.
+- Skip links that point from a span to itself or name a span that isn't in the trace, and record a warning. Merge duplicate links.
+- If the edges contain a cycle, drop the lowest-confidence edge in the cycle and record a warning. If the edges tie, drop the edge into the span that started first. Repeat until no cycle is left.
 - A trace with `status = incomplete` is still analysed, and the result records a warning.
 
 ### Step 2. Score each span
@@ -94,8 +97,10 @@ If a span has no fail/review signal and no operational error, one or more `pass`
 Nodes are spans. Edges run from producer to consumer.
 
 1. Every `SpanLink` with `relation = consumes_output_of` becomes an edge with confidence 1.0. `retries` and `follows` are not data flow and are skipped in v1.
-2. Fallback F1. For a span with no incoming edge, add an edge from the previous sibling under the same parent: the sibling that ended last before this span started. Confidence 0.5. The first child has no previous sibling and becomes a source.
-3. Fallback F2. For a span with children but no incoming edge from any child, add an edge from its last-ending child. Confidence 0.5. This connects the root span, whose output is the final answer, to the step that produced it.
+2. Fallback F1. For a span with no incoming link, add an edge from the previous sibling under the same parent: the sibling that ended last at or before this span started. Confidence 0.5. The first child, or a child that overlaps all earlier siblings, has no previous sibling and becomes a source. Top-level spans count as siblings of each other.
+3. Fallback F2. For a span with children but no incoming link from any child, add an edge from its last-ending child. Confidence 0.5. This connects the root span, whose output is the final answer, to the step that produced it.
+
+Both fallbacks are computed once, before cycles are broken. The code is in `backend/app/forensics/graph.py`, described under [Code](#code).
 
 ### Step 4. Pick the start node
 
@@ -115,8 +120,10 @@ b_eff(s) = b(s) if b(s) is not null, else b_in(s)
 
 ### Step 6. Choose the root cause
 
-1. Qualifying spans are ancestors of the start node, other than the start node itself, with Δ ≥ θ.
+1. Qualifying spans are ancestors of the start node, other than the start node itself, with Δ ≥ θ, that are connected to the start node through bad spans: there is a chain of data-flow edges from the span to the start node on which every span has `b_eff ≥ τ`.
 2. Drop any qualifying span that has another qualifying span among its ancestors. This keeps the earliest ones.
+
+The connection rule stops an absorbed problem from being blamed. In A (bad) → H (proven healthy) → C (bad) → output, H shows that A's problem stopped there, so C is the cause of this failure and A only appears as a candidate. Without the rule, "earliest" would pick A and leave a hole in the propagation path. A span has to be *proven* healthy (`b = 0`, from pass signals) to absorb a problem. A span with no information passes on what it received, so it never breaks the chain.
 3. If more than one remains (parallel branches), take the highest Δ. On a tie, take the one that comes first in topological order. The rest become candidates.
 4. If nothing qualifies, the status is `inconclusive` when the start node or any ancestor is bad (b ≥ τ), and `no_failure` otherwise. A flagged trace is always bad, so it is never `no_failure`.
 
@@ -124,7 +131,7 @@ The start node can't be its own root cause. If the only bad span is the final ou
 
 ### Step 7. Propagation path and roles
 
-The propagation path is the root cause, the start node, and every span between them (descendant of the root cause and ancestor of the start node) with `b_eff ≥ τ`, in topological order.
+The propagation path is the chain the bad state travelled: the root cause, the start node, and every span that lies on a chain of bad spans (`b_eff ≥ τ`) from the root cause to the start node, in topological order.
 
 | Role | Rule |
 |---|---|
@@ -180,9 +187,99 @@ Fixture `rag-06` is the same run without span links. Fallback edges rebuild the 
 
 ## RCA v0
 
-KAN-59 ships first, before detectors exist. It uses the same steps with a simpler badness: `b(s)` is 1.0 for a span with status `error` or `timeout` or a user flag, and 0 otherwise. Every span has a value, so nothing is `unknown`.
+KAN-59 ships first, before detectors exist. It uses the same steps with a simpler badness: `b(s)` is 1.0 for a span with status `error` or `timeout` or a user flag. Every other span has no information (null), not 0. A status of `ok` only says the step didn't crash, not that its output was good. A `cancelled` span is not an operational failure either.
 
-v0 finds operational failures (rag-04) and reports no failure on healthy traces (rag-05). On the semantic fixtures it returns `inconclusive`, because nothing errored. On doc-03 it gets the wrong answer: the exception is raised in summarization, but the cause is the extraction step's bad output. That is the case for v1.
+Because spans without information pass on what they received (step 5), v0 finds the earliest operational error on the way to the failed output, even with `ok` steps in between. Those in-between steps get the role `unknown`. v0 never labels a span `degraded`, because its drops are always 0 or 1.
+
+v0 finds operational failures (rag-04) and reports no failure on healthy traces (rag-05). On the semantic fixtures it returns `inconclusive`, because nothing errored. On doc-03 it blames summarization, the earliest span that errored, while the cause is the extraction step's bad output. That is the case for v1.
+
+## Code
+
+### Data-flow graph (KAN-44)
+
+`backend/app/forensics/graph.py` builds the graph from steps 1 and 3. Everything after it in the algorithm walks this graph.
+
+```python
+from app.forensics.graph import build_data_flow_graph
+
+graph = build_data_flow_graph(spans, links)
+
+graph.ancestors(root_span_id)  # step 4: every span the failed output depends on
+graph.topological_order()      # step 5: producers first, ties broken by start time
+graph.producers(span_id)       # spans whose output span_id consumed
+graph.incoming(span_id)        # the same, as Edge objects with confidence and source
+graph.edge(producer, consumer) # one Edge, or None
+graph.has_fallback_edges       # feeds link_source in step 9
+graph.warnings                 # what the builder had to repair
+```
+
+**Inputs.** Any span objects with `span_id`, `parent_span_id`, `started_at` and `ended_at`, and any link objects with `from_span_id`, `to_span_id` and `relation`. The SDK contract models and the ingestion models fit as they are. Database rows use `id` instead of `span_id`, so wrap them in `SpanNode` (and links in `DataLink`). Timestamps must be all timezone-aware or all naive.
+
+**Edges.** Each `Edge` has a `producer`, a `consumer`, a `confidence` and a `source`:
+
+| `source` | Rule | Confidence |
+|---|---|---|
+| `link` | A recorded `consumes_output_of` link | 1.0 |
+| `sibling_order` | Fallback F1 | `fallback_confidence`, 0.5 by default |
+| `last_child` | Fallback F2 | `fallback_confidence` |
+
+`fallback_confidence` must be above 0 and below 1, so a fallback edge is always weaker than a link.
+
+**Repairs.** The builder fixes messy input instead of failing, and lists each fix in `graph.warnings`:
+
+| `code` | Cause | What happens |
+|---|---|---|
+| `missing_parent` | `parent_span_id` names a span that isn't in the trace | The span becomes top-level |
+| `self_link` | A link from a span to itself | The link is skipped |
+| `dangling_link` | A link names a span that isn't in the trace | The link is skipped |
+| `cycle_broken` | The edges form a cycle | The weakest edge is removed and kept in `graph.dropped_edges` |
+
+It raises `ValueError` only for input it can't order: duplicate span IDs, a span that ends before it starts, or a `fallback_confidence` out of range.
+
+**Guarantees.** The graph is always acyclic. The result doesn't depend on the order of the input spans or links. Duplicate links merge into one edge, and a repeated bad link gives one warning.
+
+**Cycle tie-break.** Remove the edge with the lowest confidence. On a tie, remove the edge into the span that started first, then the edge out of the span that started first.
+
+**Tests.** Run with `cd backend && pytest tests/test_forensics_graph*.py`.
+
+| File | What it checks |
+|---|---|
+| `test_forensics_graph.py` | One or more hand-built traces per rule: links, both fallbacks and their tie-breaks, repairs, cycles, queries, input types |
+| `test_forensics_graph_properties.py` | Nine properties on 400 seeded random traces: acyclic order, confidences, every valid link kept or dropped for a cycle, F1 and F2 applied exactly when the rules say, ancestor/descendant consistency, one warning per problem, and input-order independence. A last test fails if the generator stops producing any edge source or warning code. |
+| `test_forensics_graph_fixtures.py` | The nine RCA fixtures: clean graphs that reach the root, no fallback edges where links exist, and rag-06 rebuilt from fallbacks in the same order as rag-01 |
+
+### RCA engine and v0 (KAN-59)
+
+`backend/app/forensics/engine.py` implements steps 4 to 9 and the v0 scoring. Call it through the interface:
+
+```python
+from app.forensics.rca import RcaParameters, RcaVersion, analyze_trace
+
+result = analyze_trace(trace, version=RcaVersion.V0)
+result.status               # diagnosed, inconclusive or no_failure
+result.root_cause_span_id   # None unless a root cause was found
+result.propagation_path     # span IDs, root cause first, failed output last
+result.span_roles           # one SpanRole per span ID
+result.candidate_causes     # up to max_candidates, biggest drop first
+result.warnings             # repairs the graph builder made (step 1)
+
+analyze_trace(trace, version=RcaVersion.V0, parameters=RcaParameters(inconclusive_below=0.6))
+```
+
+**How versions plug in.** `locate_root_cause(trace, badness, parameters, categorize)` runs steps 4 to 9 for any version. A version supplies two functions: a step 2 scorer that returns badness per span ID (`v0_badness`), and a step 8 rule that returns family and category for the chosen span (`v0_category`). KAN-81 adds a v1 scorer that reads every signal with the detector weights, and a v1 category rule that reads the root cause's signals. Steps 4 to 9 stay as they are. `RcaVersion.V1` raises `NotImplementedError` until then.
+
+**v0 in short.** Errors, timeouts and flags are bad (1.0). Everything else has no information. A timeout's category is `PIPELINE / TIMEOUT`. Any other error is left uncategorised for the DecisionGate (KAN-91).
+
+**Candidates.** Until KAN-74 and KAN-86 define the ranking score, candidates are the ancestors with a drop of at least the candidate minimum, ordered by drop and then by data-flow order. The rationale names the component, the drop and its reason, for example `rag.retriever: quality drop 1.00 (status timeout)`.
+
+**Tests.** Run with `cd backend && pytest tests/test_rca_v0*.py tests/test_rca_expected_results.py`.
+
+| File | What it checks |
+|---|---|
+| `test_rca_v0.py` | Hand-built traces for each rule: v0 scoring, earliest error, absorbed errors (with a scorer that proves a span healthy), parallel errors, flags on a span, the failed output never being its own cause, paths and roles, timeout category, fallback confidence, inconclusive thresholds, candidates, warnings, and parameter validation |
+| `test_rca_v0_properties.py` | Eight properties on 300 seeded random traces with random statuses, links and flags: `no_failure` exactly when nothing relevant is bad, the root cause is an earliest error or flag, roles are complete, the path is ordered from cause to output, confidence matches the path strength, candidates are sorted ancestors, and the result doesn't depend on input order. A last test fails if the generator stops producing any status. |
+| `test_rca_v0_fixtures.py` | What v0 returns on every fixture. On the two fixtures with explicit errors it returns the earliest error span (the KAN-59 acceptance criterion). It solves rag-04, blames summarization on doc-03 (the known v0 limit), finds no failure in rag-05, and is inconclusive on the six semantic failures. |
+| `test_rca_expected_results.py` | From KAN-45. The v0 cases now assert: rag-04 and rag-05 pass, and the seven fixtures that need v1 are strict xfail under v0. |
 
 ## Fixture traces
 
@@ -202,7 +299,28 @@ Nine fixtures, six RAG and three document. Each has an expected root cause, cate
 
 The signals in the fixtures are hand-written stand-ins for detector output, so RCA can be tested before T4's detectors land.
 
-`backend/tests/test_rca_fixtures.py` validates all nine fixtures, their IDs, links, dotted component keys, taxonomy values, expected paths and span roles. It also locks the pass-only badness rule used by `doc-01`. The real RCA implementation is KAN-59 and KAN-81, with algorithm result tests expanded by KAN-45.
+`backend/tests/test_rca_fixtures.py` validates all nine fixtures, their IDs, links, dotted component keys, taxonomy values, expected paths and span roles. It also locks the pass-only badness rule used by `doc-01`.
+
+### RCA interface and expected results (KAN-45)
+
+`backend/app/forensics/rca.py` fixes the engine's interface so the expected results can be tested before the engine exists:
+
+```python
+from app.forensics.rca import RcaVersion, analyze_trace
+
+result = analyze_trace(trace, version=RcaVersion.V1)  # RcaTrace in, RcaResult out
+```
+
+| Type | Holds |
+|---|---|
+| `RcaTrace` | `trace_id`, `root_span_id`, and tuples of `RcaSpan`, `RcaLink`, `RcaSignal` and `RcaFlag`. Rejects duplicate span IDs and references to unknown spans. |
+| `RcaSpan` | `span_id`, `parent_span_id`, `component_key`, `span_type`, `status`, `started_at`, `ended_at`. It has the fields the data-flow graph reads, so it can go straight into `build_data_flow_graph`. |
+| `RcaSignal` | `detector_type`, `check_name`, `verdict`, `confidence`, `score` and an optional taxonomy family and category. `span_id` is None for a trace-level signal. |
+| `RcaResult` | The output fields listed under [Inputs and output](#inputs-and-output): `status`, root cause span and component key, family, category, `confidence`, `link_source`, `propagation_path` and `span_roles` (both by span ID), `candidate_causes`. |
+
+`RcaResult` also carries `warnings`: the repairs the data-flow graph builder made. Thresholds come from `RcaParameters`, described under [Parameters](#parameters).
+
+RCA v0 is implemented (KAN-59, see [RCA engine and v0](#rca-engine-and-v0-kan-59)). v1 raises `NotImplementedError` until KAN-81. `backend/tests/test_rca_expected_results.py` runs `analyze_trace` on all nine fixtures under both versions. The v1 cases report xfail until v1 exists, then start asserting. The fixture README explains the rules and how to add a fixture.
 
 ## Interfaces with other roles
 
