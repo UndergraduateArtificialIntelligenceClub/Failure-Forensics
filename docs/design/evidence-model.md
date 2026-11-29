@@ -205,10 +205,61 @@ Compared with [Data Model](data-model.md):
 
 The data-model page will be updated once T3 and T1 agree.
 
+## Code: evidence store (KAN-68)
+
+`backend/app/evidence/` implements the `EvidenceRef` side of this model. `DiagnosisClaim` comes with the explainer (KAN-93) and the diagnosis models (KAN-89).
+
+```python
+from app.evidence import EvidenceFactory, InMemoryEvidenceStore, SignalRecord, verify
+
+make = EvidenceFactory(trace_id, analysis_job_id=job_id)
+store = InMemoryEvidenceStore()
+
+store.add(make.document(retriever_id, retriever_output, "/documents/1"))
+store.add(make.span_output(reranker_id, reranker_output, "/documents/7"))
+store.add(make.quality_signal(signal))            # signal is a SignalRecord
+store.add(make.rule_result(signal, "/rank_after"))
+store.add(make.metadata(context_id, context_row, "/attributes/top_k"))
+
+store.for_trace(trace_id)            # every ref for the trace, in the order added
+store.for_span(trace_id, span_id)    # refs naming that span, including its signals'
+verify(ref, current_value)           # False if the value changed or is gone
+```
+
+| Module | What it holds |
+|---|---|
+| `encoding.py` | `canonical_json`, `content_hash` and RFC 6901 JSON Pointers (`resolve_pointer`, `join_pointer`, `escape_pointer_token`). Only plain JSON can be hashed. Datetimes, Decimals, NaN, sets and non-string keys raise `EvidenceError` rather than hashing a lossy string form. |
+| `refs.py` | `SourceType`, `EvidenceRef` (validated on creation), `SignalRecord`, `make_excerpt`, and `EvidenceFactory` with one builder per source type: `span_input`, `span_output`, `document`, `tool_response`, `quality_signal`, `rule_result`, `metadata`. |
+| `store.py` | The `EvidenceStore` interface, `InMemoryEvidenceStore`, and `verify`. |
+
+**Rules the code enforces.**
+
+- A builder resolves the pointer against the base value for its source type (see [What each source type points at](#what-each-source-type-points-at)). It refuses to create a ref for a value that doesn't exist, so evidence can't point at nothing.
+- `content_hash` follows [Hashing](#hashing) exactly. A test rebuilds the eight rag-01 examples on this page and checks that the code produces the published hashes.
+- `span_id` is required for payload, document and tool refs. Signal and metadata refs may belong to the whole trace. `signal_id` is required for `quality_signal` and `rule_result` and forbidden otherwise. Excerpts are 1 to 500 characters and `created_at` must carry a timezone.
+- Ref IDs are `ev_` plus 20 hex characters, derived from the job, trace, source type, span, signal, object ref, pointer and hash. Building the same evidence twice in one job gives the same ID, and a new analysis job gives new IDs. The excerpt wording doesn't affect the ID.
+- Adding a ref whose ID is already stored returns the stored ref. The same ID with different content raises, because it would mean a bug.
+- `metadata` refs leave the span's `input` and `output` out of the base value.
+- Default excerpts: a document shows `doc_id (rank n): text`, a quality signal `check: verdict (score s, confidence c)`, a rule result `check: finding`, and anything else its value as one line of JSON. Long text is cut to 500 characters with an ellipsis.
+
+**What `verify` needs.** Pass the same kind of base value the ref was built from: the span's input or output payload, the retrieval or tool output, `signal.verdict_view()` or `signal.details`, or `metadata_base(row)`. It returns False when the pointer no longer resolves or the value's hash has changed.
+
+**Not decided here.** Which refs get created for a diagnosis is still open question 3 below, so the store provides the building blocks and leaves that policy to KAN-93. A database-backed store implements the same four `EvidenceStore` methods once KAN-89's models exist.
+
+**Tests.** Run with `cd backend && pytest tests/test_evidence_*.py`.
+
+| File | What it checks |
+|---|---|
+| `test_evidence_encoding.py` | Canonical form (key order, whitespace, unicode), rejection of non-JSON values with their location, hash format, every example from RFC 6901 section 5, malformed and dangling pointers, and escaping round trips |
+| `test_evidence_refs.py` | Each builder, signal verdict views, enum values hashing like strings, trace-level signals and metadata, refusal to cite missing values, ID stability and what changes an ID, excerpts, field validation, immutability and `to_dict` |
+| `test_evidence_store.py` | Lookup by ID, trace and span (scoped to the trace), insertion order, idempotent adds, conflicting adds, and `verify` against changed, removed and reordered data |
+| `test_evidence_properties.py` | Five properties on 200 seeded random JSON documents with awkward keys: every pointer resolves, hashes ignore key order, canonical JSON round-trips, every ref verifies against a copy, and changing one leaf breaks exactly the refs that cover it |
+| `test_evidence_fixtures.py` | The published rag-01 hashes on this page, and refs for every payload, status field and signal in all nine fixtures, stored and found again by span |
+
 ## Open questions
 
 1. **`rule_result` versus `quality_signal`.** These only differ if `QualitySignal` gets a `details` field (also open question 6 on the RCA page). Without it, `rule_result` should be dropped from the enum. For T4 and T1.
 2. **Grounding rate.** ADR-007 says "% of diagnosis claims linked to stored evidence after the gate". Measured after the gate it is always 100%, so the proposal above counts claims that survive out of all claims written. For T7.
 3. **Who creates refs.** Proposed: the evidence store creates refs for the root cause, every span on the propagation path and their signals before the explainer runs, and the explainer may cite only those. For T1.
-4. **Excerpt length.** 500 characters is a guess. For T6, based on what the investigation page can show.
+4. **Excerpt length.** 500 characters is a guess, now `EXCERPT_LIMIT` in `app/evidence/refs.py`. For T6, based on what the investigation page can show.
 5. **Join table or array.** The final call is T3's in KAN-89.
