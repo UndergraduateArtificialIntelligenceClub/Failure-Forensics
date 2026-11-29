@@ -16,8 +16,16 @@ def test_injected_fault_fixtures_are_valid() -> None:
 
     faults = FAULTS.validate_python(fixtures)
 
-    assert len(faults) == 3
+    assert len(faults) == 5
     assert {fault.workload for fault in faults} == set(WorkloadType)
+    doc_fault_types = {
+        fault.fault_type for fault in faults if fault.workload is WorkloadType.DOCUMENT
+    }
+    assert doc_fault_types == {
+        "schema_violation",
+        "hallucinated_entity",
+        "omitted_amount",
+    }
 
 
 def test_injected_fault_json_round_trip() -> None:

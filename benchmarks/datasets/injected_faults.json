@@ -2,7 +2,7 @@
   {
     "fault_id": "document_schema_fault",
     "workload": "document",
-    "fault_type": "malformed_extraction_output",
+    "fault_type": "schema_violation",
     "target_component_key": "doc.extraction",
     "injection_parameters": {
       "omit_field": "cleaned_text"
@@ -14,6 +14,37 @@
       "doc.summarization"
     ],
     "random_seed": 101,
+    "split": "dev"
+  },
+  {
+    "fault_id": "document_hallucinated_entity_fault",
+    "workload": "document",
+    "fault_type": "hallucinated_entity",
+    "target_component_key": "doc.summarization",
+    "injection_parameters": {
+      "entity_catalog_size": 5
+    },
+    "expected_root_cause_component": "doc.summarization",
+    "expected_failure_category": "HALLUCINATION",
+    "expected_downstream_impact": [],
+    "random_seed": 102,
+    "split": "heldout"
+  },
+  {
+    "fault_id": "document_omitted_amount_fault",
+    "workload": "document",
+    "fault_type": "omitted_amount",
+    "target_component_key": "doc.extraction",
+    "injection_parameters": {
+      "drop_count": 1
+    },
+    "expected_root_cause_component": "doc.extraction",
+    "expected_failure_category": "CONTEXT_LOSS",
+    "expected_downstream_impact": [
+      "doc.classification",
+      "doc.summarization"
+    ],
+    "random_seed": 103,
     "split": "dev"
   },
   {
