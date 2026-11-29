@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timezone
-from typing import Any
+from datetime import UTC, datetime
+from typing import Annotated, Any
 
 import psycopg
 from fastapi import APIRouter, Depends, Header, HTTPException, status
@@ -63,7 +63,7 @@ def _upsert_traces(
 ) -> int:
     """Ensure trace rows exist with valid project_id and non-null started_at."""
     trace_map: dict[str, dict[str, Any]] = {}
-    fallback_time = datetime.now(timezone.utc)
+    fallback_time = datetime.now(UTC)
 
     for span in spans:
         trace_map.setdefault(
@@ -218,8 +218,9 @@ def _upsert_spans(cur: psycopg.Cursor[Any], spans: list[SpanPayload]) -> int:
     }
     rows = []
     for span in deduped.values():
-        ended_at = span.ended_at if span.ended_at >= span.started_at else span.started_at
-        latency_ms = span.latency_ms if span.latency_ms >= 0 else 0.0
+        started_at = span.started_at or datetime.now(UTC)
+        ended_at = span.ended_at if (span.ended_at is not None and span.ended_at >= started_at) else started_at
+        latency_ms = span.latency_ms if (span.latency_ms is not None and span.latency_ms >= 0) else 0.0
         parent_span_id = (
             span.parent_span_id if span.parent_span_id != span.span_id else None
         )
@@ -374,16 +375,14 @@ def _upsert_links(
 @router.post("/v1/ingest/batch", response_model=BatchIngestResponse)
 def ingest_batch(
     payload: BatchIngestRequest,
-    project_id: uuid.UUID = Depends(_resolve_project_id),
+    project_id: Annotated[uuid.UUID, Depends(_resolve_project_id)],
 ) -> BatchIngestResponse:
     """Ingest a batch of traces, spans, and links idempotently within one transaction."""
     try:
-        with _connect_db() as conn:
-            with conn.transaction():
-                with conn.cursor() as cur:
-                    traces_upserted = _upsert_traces(cur, project_id, payload.traces, payload.spans)
-                    spans_upserted = _upsert_spans(cur, payload.spans)
-                    links_upserted = _upsert_links(cur, payload.links, payload.spans)
+        with _connect_db() as conn, conn.transaction(), conn.cursor() as cur:
+            traces_upserted = _upsert_traces(cur, project_id, payload.traces, payload.spans)
+            spans_upserted = _upsert_spans(cur, payload.spans)
+            links_upserted = _upsert_links(cur, payload.links, payload.spans)
     except psycopg.Error as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
