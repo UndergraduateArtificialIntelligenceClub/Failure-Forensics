@@ -13,6 +13,23 @@ from redis.retry import Retry
 
 from app.config import Settings
 
+""" KAN-39: imports added for post v1/ingest/batch """ 
+import uuid
+from typing import Annotated
+
+from fastapi import Depends, HTTPException, status
+
+from app.ingest import (
+    _connect_db,
+    _resolve_project_id,
+    _upsert_links,
+    _upsert_spans,
+    _upsert_traces,
+)
+from app.ingest_models import BatchIngestRequest, BatchIngestResponse
+
+""" End of import list for KAN-39 """ 
+
 app = FastAPI(title="Failure Forensics API")
 logger = logging.getLogger("failure_forensics")
 
@@ -77,6 +94,31 @@ def check_minio(settings: Settings) -> bool:
     except (httpx.RequestError, httpx.InvalidURL):
         return False
 
+"""(KAN-39): Endpoint added """
+@app.post("/v1/ingest/batch", response_model=BatchIngestResponse)
+def ingest_batch(
+    payload: BatchIngestRequest,
+    project_id: Annotated[uuid.UUID, Depends(_resolve_project_id)],
+) -> BatchIngestResponse:
+    """Ingest a batch of traces, spans, and links idempotently within one transaction."""
+    try:
+        with _connect_db() as conn, conn.transaction(), conn.cursor() as cur:
+            traces_upserted = _upsert_traces(cur, project_id, payload.traces, payload.spans)
+            spans_upserted = _upsert_spans(cur, payload.spans)
+            links_upserted = _upsert_links(cur, payload.links, payload.spans)
+    except psycopg.Error as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database ingestion failed",
+        ) from exc
+
+    return BatchIngestResponse(
+        status="ok",
+        traces_upserted=traces_upserted,
+        spans_upserted=spans_upserted,
+        links_upserted=links_upserted,
+    )
+"""End of Endpoint addition"""
 
 @app.get("/health")
 def health() -> dict[str, str]:
