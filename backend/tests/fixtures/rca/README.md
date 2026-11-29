@@ -80,7 +80,9 @@ The loader converts the data-model field names used in the JSON (`id`, `type`) i
 
 ### Before and after the engine exists
 
-`analyze_trace` raises `NotImplementedError` until KAN-59 (v0) and KAN-81 (v1) land, and the engine tests report as **xfail** with the story that will fix them. Once a version is implemented, its tests start asserting with no change to the test file.
+RCA v0 (KAN-59) is implemented, so the v0 cases assert: rag-04 and rag-05 pass. v1 raises `NotImplementedError` until KAN-81, and its cases report as **xfail** with that story's key. Once v1 is implemented, those tests start asserting with no change to the test file.
+
+`backend/tests/test_rca_v0_fixtures.py` also records what v0 returns on each fixture it isn't meant to solve: `inconclusive` on the six semantic failures, and summarization (the step that raised) on doc-03.
 
 A fixture whose `min_rca_version` is later than the version under test is marked `xfail(strict=True)`. Today that is every fixture except rag-04 and rag-05 under v0. If v0 ever gets one of those right, the test fails as **XPASS**, which means that fixture's `min_rca_version` should be lowered to `v0`.
 

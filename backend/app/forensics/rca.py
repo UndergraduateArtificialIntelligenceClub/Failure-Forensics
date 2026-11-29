@@ -1,9 +1,9 @@
 """Inputs, outputs and entry point of the RCA engine.
 
-This module fixes the interface of root-cause analysis so the fixture tests
-(KAN-45) can run before the engine exists. ``analyze_trace`` raises
-``NotImplementedError`` until RCA v0 (KAN-59) and v1 (KAN-81) land. The
-algorithm is described in ``docs/design/rca-algorithm.md``.
+This module is the public interface of root-cause analysis. Call
+``analyze_trace``; the algorithm itself lives in ``app.forensics.engine`` and is
+described in ``docs/design/rca-algorithm.md``. RCA v0 (KAN-59) is implemented.
+RCA v1 (KAN-81) still raises ``NotImplementedError``.
 
 The input is an ``RcaTrace``: the spans, data-flow links, quality signals and
 flags of one trace. It holds only what RCA reads. Payloads stay out of it,
@@ -30,6 +30,7 @@ __all__ = [
     "RcaCandidate",
     "RcaFlag",
     "RcaLink",
+    "RcaParameters",
     "RcaResult",
     "RcaSignal",
     "RcaSpan",
@@ -229,21 +230,86 @@ class RcaResult:
     span_roles: Mapping[str, SpanRole]
     """One role per span ID in the trace."""
     candidate_causes: tuple[RcaCandidate, ...] = field(default=())
+    warnings: tuple[str, ...] = field(default=())
+    """Problems repaired while building the data-flow graph (design step 1)."""
 
 
-def analyze_trace(trace: RcaTrace, *, version: RcaVersion = RcaVersion.V1) -> RcaResult:
-    """Run root-cause analysis on one trace.
+@dataclass(frozen=True, slots=True)
+class RcaParameters:
+    """Tunable numbers from the design's parameter table.
 
-    Not implemented yet. RCA v0 is KAN-59 and RCA v1 is KAN-81. The expected
-    results for every fixture are already encoded in
-    ``tests/test_rca_expected_results.py`` and start running as soon as this
-    stops raising.
+    The defaults are first guesses. Tune them on the dev split only
+    (KAN-117, ADR-007).
 
     Raises:
-        NotImplementedError: Always, for now.
+        ValueError: If a value is out of range, or the thresholds are in an
+            order that makes no sense (see ``__post_init__``).
     """
-    story = {RcaVersion.V0: "KAN-59", RcaVersion.V1: "KAN-81"}[version]
-    raise NotImplementedError(
-        f"RCA {version.value} is not implemented yet ({story}); "
-        f"trace {trace.trace_id} was not analysed"
-    )
+
+    root_cause_min_drop: float = 0.5
+    """θ: minimum quality drop for a root cause."""
+    degraded_min_drop: float = 0.1
+    """ε: quality drop above which an on-path span is degraded, not propagated."""
+    bad_threshold: float = 0.2
+    """τ: badness at or above which a span counts as bad."""
+    candidate_min_drop: float = 0.3
+    """Minimum quality drop to appear in ``candidate_causes``."""
+    inconclusive_below: float = 0.3
+    """Confidence below which the result is ``inconclusive``."""
+    fallback_confidence: float = 0.5
+    """Confidence of a data-flow edge inferred from parent or sibling order."""
+    max_candidates: int = 3
+    """How many candidate causes to return."""
+
+    def __post_init__(self) -> None:
+        unit = {
+            "root_cause_min_drop": self.root_cause_min_drop,
+            "degraded_min_drop": self.degraded_min_drop,
+            "bad_threshold": self.bad_threshold,
+            "candidate_min_drop": self.candidate_min_drop,
+            "inconclusive_below": self.inconclusive_below,
+        }
+        for name, value in unit.items():
+            if not 0.0 <= value <= 1.0:
+                raise ValueError(f"{name} must be between 0 and 1, got {value!r}")
+        if not 0.0 < self.fallback_confidence < 1.0:
+            raise ValueError(
+                "fallback_confidence must be between 0 and 1, exclusive, "
+                f"got {self.fallback_confidence!r}"
+            )
+        if self.degraded_min_drop >= self.root_cause_min_drop:
+            raise ValueError("degraded_min_drop must be below root_cause_min_drop")
+        if self.candidate_min_drop > self.root_cause_min_drop:
+            raise ValueError("candidate_min_drop must not exceed root_cause_min_drop")
+        if self.bad_threshold == 0.0:
+            raise ValueError("bad_threshold must be above 0")
+        if self.bad_threshold > self.root_cause_min_drop:
+            # Otherwise a root cause might not count as bad, and could not
+            # start a propagation path.
+            raise ValueError("bad_threshold must not exceed root_cause_min_drop")
+        if self.max_candidates < 1:
+            raise ValueError("max_candidates must be at least 1")
+
+
+def analyze_trace(
+    trace: RcaTrace,
+    *,
+    version: RcaVersion = RcaVersion.V1,
+    parameters: RcaParameters | None = None,
+) -> RcaResult:
+    """Run root-cause analysis on one trace.
+
+    Args:
+        trace: The trace to analyse.
+        version: ``V0`` scores spans by operational errors and user flags
+            only (KAN-59). ``V1`` uses every quality signal (KAN-81, not yet
+            implemented).
+        parameters: Thresholds to use. Defaults to ``RcaParameters()``.
+
+    Raises:
+        NotImplementedError: For ``RcaVersion.V1``, until KAN-81 lands.
+    """
+    # Imported here because the engine imports this module's types.
+    from app.forensics.engine import analyze
+
+    return analyze(trace, version, parameters or RcaParameters())
