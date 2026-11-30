@@ -37,7 +37,9 @@ def test_validators_registered_and_isolated_by_span_type() -> None:
             message="Tool span ok",
         )
 
-    llm_signals = evaluate_span({"span_id": "sp-1", "span_type": "llm"}, registry=registry)
+    llm_signals = evaluate_span(
+        {"span_id": "sp-1", "span_type": "llm"}, registry=registry
+    )
     assert len(llm_signals) == 1
     assert llm_signals[0].validator_name == "llm_check"
     assert llm_signals[0].evidence_ids == ["sp-1"]

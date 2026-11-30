@@ -29,7 +29,9 @@ class QualitySignal:
             raise ValueError("Failing QualitySignal requires a failure_family.")
 
 
-SpanValidator = Callable[[Mapping[str, Any]], QualitySignal | list[QualitySignal] | None]
+SpanValidator = Callable[
+    [Mapping[str, Any]], QualitySignal | list[QualitySignal] | None
+]
 
 
 class ValidatorRegistry:
