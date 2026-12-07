@@ -20,3 +20,5 @@ class Settings(BaseSettings):
     postgres_password: SecretStr | None = None
     redis_url: str = "redis://127.0.0.1:6379/0"
     minio_url: str = "http://127.0.0.1:9000"
+    auth0_issuer: str = ""
+    auth0_audience: str = ""

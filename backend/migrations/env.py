@@ -1,25 +1,9 @@
 from alembic import context
 from sqlalchemy import create_engine, pool
-from sqlalchemy.engine import URL, Connection
+from sqlalchemy.engine import Connection
 
-from app.config import Settings
+from app.database import database_url
 from app.models import Base
-
-
-def database_url() -> URL:
-    settings = Settings()
-    return URL.create(
-        "postgresql+psycopg",
-        username=settings.postgres_user,
-        password=(
-            settings.postgres_password.get_secret_value()
-            if settings.postgres_password is not None
-            else None
-        ),
-        host=settings.postgres_host,
-        port=settings.postgres_port,
-        database=settings.postgres_db,
-    )
 
 
 def migrate(connection: Connection) -> None:
