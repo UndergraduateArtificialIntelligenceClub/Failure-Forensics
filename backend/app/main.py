@@ -12,8 +12,10 @@ from redis.exceptions import RedisError
 from redis.retry import Retry
 
 from app.config import Settings
+from app.projects import router as projects_router
 
 app = FastAPI(title="Failure Forensics API")
+app.include_router(projects_router)
 logger = logging.getLogger("failure_forensics")
 
 
