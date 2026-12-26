@@ -23,15 +23,44 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    TypeDecorator,
     func,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
 class Base(DeclarativeBase):
     pass
+
+
+class RedactedStr(str):
+    """A string whose ``repr`` hides its value.
+
+    SQLAlchemy logs bound parameters and DEBUG result rows with ``repr``, so
+    credential material held in this type never reaches those logs. ``str()``,
+    comparison and database adaptation still see the real value.
+    """
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "'<redacted>'"
+
+
+class RedactedText(TypeDecorator[str]):
+    """``TEXT`` column whose values are ``RedactedStr`` in and out of the driver."""
+
+    impl = Text
+    cache_ok = True
+
+    def process_bind_param(self, value: str | None, dialect: Dialect) -> str | None:
+        return None if value is None else RedactedStr(value)
+
+    def process_result_value(self, value: str | None, dialect: Dialect) -> str | None:
+        return None if value is None else RedactedStr(value)
 
 
 class Project(Base):
@@ -60,7 +89,8 @@ class ApiKey(Base):
         ForeignKey("projects.id", ondelete="CASCADE")
     )
     prefix: Mapped[str] = mapped_column(Text)
-    key_hash: Mapped[str] = mapped_column(Text)
+    # Argon2id hash of the token secret; RedactedText keeps it out of SQL logs.
+    key_hash: Mapped[str] = mapped_column(RedactedText)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
