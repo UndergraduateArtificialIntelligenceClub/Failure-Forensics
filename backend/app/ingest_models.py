@@ -12,6 +12,11 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+# ID formats enforced by the KAN-40 schema (ck_traces_id_format, ck_spans_id_format)
+# and produced by the SDK. Checking them here gives clients a 422 instead of a 503.
+TRACE_ID_PATTERN = r"^[0-9a-f]{32}$"
+SPAN_ID_PATTERN = r"^[0-9a-f]{16}$"
+
 
 def _require_non_empty(value: str) -> str:
     cleaned = value.strip()
@@ -35,9 +40,9 @@ class ErrorPayload(BaseModel):
 class SpanPayload(BaseModel):
     model_config = ConfigDict(extra="allow")
 
-    trace_id: str
-    span_id: str
-    parent_span_id: str | None = None
+    trace_id: str = Field(pattern=TRACE_ID_PATTERN)
+    span_id: str = Field(pattern=SPAN_ID_PATTERN)
+    parent_span_id: str | None = Field(default=None, pattern=SPAN_ID_PATTERN)
     name: str
     type: str = "custom"
     component_key: str | None = None
@@ -82,7 +87,7 @@ class SpanPayload(BaseModel):
 class TracePayload(BaseModel):
     model_config = ConfigDict(extra="allow")
 
-    trace_id: str
+    trace_id: str = Field(pattern=TRACE_ID_PATTERN)
     project: str | None = None
     name: str | None = None
     pipeline_version: str | None = None
@@ -134,8 +139,8 @@ class TracePayload(BaseModel):
 class LinkPayload(BaseModel):
     model_config = ConfigDict(extra="allow")
 
-    from_span_id: str
-    to_span_id: str
+    from_span_id: str = Field(pattern=SPAN_ID_PATTERN)
+    to_span_id: str = Field(pattern=SPAN_ID_PATTERN)
     relation: str = "consumes_output_of"
 
     @field_validator("from_span_id", "to_span_id", "relation")
