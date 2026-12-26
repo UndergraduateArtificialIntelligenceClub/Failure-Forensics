@@ -13,7 +13,7 @@ from redis.retry import Retry
 
 from app.config import Settings
 
-""" KAN-39: imports added for post v1/ingest/batch """ 
+""" KAN-39: imports added for post v1/ingest/batch """
 import uuid
 from typing import Annotated
 
@@ -28,7 +28,7 @@ from app.ingest import (
 )
 from app.ingest_models import BatchIngestRequest, BatchIngestResponse
 
-""" End of import list for KAN-39 """ 
+""" End of import list for KAN-39 """
 
 app = FastAPI(title="Failure Forensics API")
 logger = logging.getLogger("failure_forensics")
@@ -94,7 +94,10 @@ def check_minio(settings: Settings) -> bool:
     except (httpx.RequestError, httpx.InvalidURL):
         return False
 
+
 """(KAN-39): Endpoint added """
+
+
 @app.post("/v1/ingest/batch", response_model=BatchIngestResponse)
 def ingest_batch(
     payload: BatchIngestRequest,
@@ -103,22 +106,34 @@ def ingest_batch(
     """Ingest a batch of traces, spans, and links idempotently within one transaction."""
     try:
         with _connect_db() as conn, conn.transaction(), conn.cursor() as cur:
-            traces_upserted = _upsert_traces(cur, project_id, payload.traces, payload.spans)
-            spans_upserted = _upsert_spans(cur, payload.spans)
-            links_upserted = _upsert_links(cur, payload.links, payload.spans)
+            spans = payload.all_spans()
+            traces_upserted = _upsert_traces(cur, project_id, payload.traces, spans)
+            spans_upserted = _upsert_spans(cur, spans)
+            links_upserted = _upsert_links(cur, payload.all_links(), spans)
     except psycopg.Error as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Database ingestion failed",
         ) from exc
 
+    trace_ids = list(
+        dict.fromkeys(
+            [trace.trace_id for trace in payload.traces]
+            + [span.trace_id for span in spans]
+        )
+    )
     return BatchIngestResponse(
         status="ok",
+        accepted=len(trace_ids),
+        trace_ids=trace_ids,
         traces_upserted=traces_upserted,
         spans_upserted=spans_upserted,
         links_upserted=links_upserted,
     )
+
+
 """End of Endpoint addition"""
+
 
 @app.get("/health")
 def health() -> dict[str, str]:

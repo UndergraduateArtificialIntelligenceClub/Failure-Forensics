@@ -1,4 +1,4 @@
-""" Pydantic request and response schemas for batch trace ingestion (KAN-39).
+"""Pydantic request and response schemas for batch trace ingestion (KAN-39).
 
 Defines payload models for POST /v1/ingest/batch aligned with the Python SDK's
 Span, Trace, SpanLink, and ErrorDetails structures while allowing spans to be
@@ -93,6 +93,24 @@ class TracePayload(BaseModel):
     error: ErrorPayload | None = None
     tags: dict[str, str] = Field(default_factory=dict)
     attributes: dict[str, Any] = Field(default_factory=dict)
+    # KAN-35 contract shape: spans and links are nested inside each trace.
+    spans: list[SpanPayload] = Field(default_factory=list)
+    links: list[LinkPayload] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def inherit_trace_id(cls, data: Any) -> Any:
+        """Let nested spans omit trace_id; they belong to the enclosing trace."""
+        if isinstance(data, dict) and isinstance(data.get("spans"), list):
+            trace_id = data.get("trace_id")
+            data = {
+                **data,
+                "spans": [
+                    {"trace_id": trace_id, **span} if isinstance(span, dict) else span
+                    for span in data["spans"]
+                ],
+            }
+        return data
 
     @field_validator("trace_id")
     @classmethod
@@ -107,6 +125,9 @@ class TracePayload(BaseModel):
             and self.ended_at < self.started_at
         ):
             raise ValueError("ended_at must be at or after started_at")
+        for span in self.spans:
+            if span.trace_id != self.trace_id:
+                raise ValueError("nested span trace_id must match the enclosing trace")
         return self
 
 
@@ -130,13 +151,31 @@ class LinkPayload(BaseModel):
 
 
 class BatchIngestRequest(BaseModel):
+    """Batch payload.
+
+    The KAN-35 contract (used by the Python SDK) nests ``spans`` and ``links``
+    inside each trace. Top-level ``spans`` and ``links`` are still accepted so
+    spans can arrive before their trace record.
+    """
+
     traces: list[TracePayload] = Field(default_factory=list)
     spans: list[SpanPayload] = Field(default_factory=list)
     links: list[LinkPayload] = Field(default_factory=list)
 
+    def all_spans(self) -> list[SpanPayload]:
+        """Top-level spans plus the spans nested in each trace."""
+        return [*self.spans, *(span for trace in self.traces for span in trace.spans)]
+
+    def all_links(self) -> list[LinkPayload]:
+        """Top-level links plus the links nested in each trace."""
+        return [*self.links, *(link for trace in self.traces for link in trace.links)]
+
 
 class BatchIngestResponse(BaseModel):
     status: str = "ok"
+    # Fields from the KAN-35 contract's IngestBatchResponse.
+    accepted: int
+    trace_ids: list[str]
     traces_upserted: int
     spans_upserted: int
     links_upserted: int

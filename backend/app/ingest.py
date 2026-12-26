@@ -1,25 +1,24 @@
-"""Batch trace, span, and link ingestion router for POST /v1/ingest/batch (KAN-39)."""
+"""Database helpers for POST /v1/ingest/batch (KAN-39).
+
+The endpoint itself is defined in app.main.
+"""
 
 from __future__ import annotations
 
 import json
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Any
 
 import psycopg
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import Header, HTTPException, status
 
 from app.config import Settings
 from app.ingest_models import (
-    BatchIngestRequest,
-    BatchIngestResponse,
     LinkPayload,
     SpanPayload,
     TracePayload,
 )
-
-router = APIRouter(tags=["ingestion"])
 
 
 def _connect_db() -> psycopg.Connection[Any]:
@@ -93,7 +92,9 @@ def _upsert_traces(
     for trace in traces:
         existing = trace_map.get(trace.trace_id, {})
         started_at = trace.started_at or existing.get("started_at") or fallback_time
-        ended_at = trace.ended_at if trace.ended_at is not None else existing.get("ended_at")
+        ended_at = (
+            trace.ended_at if trace.ended_at is not None else existing.get("ended_at")
+        )
         if ended_at is not None and ended_at < started_at:
             ended_at = started_at
 
@@ -104,7 +105,9 @@ def _upsert_traces(
             "name": trace.name if trace.name is not None else existing.get("name"),
             "started_at": started_at,
             "ended_at": ended_at,
-            "status": trace.status if trace.status in {"ok", "error", "incomplete"} else "incomplete",
+            "status": trace.status
+            if trace.status in {"ok", "error", "incomplete"}
+            else "incomplete",
             "health": existing.get("health", "unknown"),
             "root_span_id": existing.get("root_span_id"),
             "total_latency_ms": (
@@ -123,7 +126,9 @@ def _upsert_traces(
             "git_commit": existing.get("git_commit"),
             "tags": {**existing.get("tags", {}), **trace.tags},
             "feedback_status": existing.get("feedback_status", "none"),
-            "error_type": trace.error.type if trace.error else existing.get("error_type"),
+            "error_type": trace.error.type
+            if trace.error
+            else existing.get("error_type"),
             "error_message": (
                 trace.error.message if trace.error else existing.get("error_message")
             ),
@@ -219,8 +224,16 @@ def _upsert_spans(cur: psycopg.Cursor[Any], spans: list[SpanPayload]) -> int:
     rows = []
     for span in deduped.values():
         started_at = span.started_at or datetime.now(UTC)
-        ended_at = span.ended_at if (span.ended_at is not None and span.ended_at >= started_at) else started_at
-        latency_ms = span.latency_ms if (span.latency_ms is not None and span.latency_ms >= 0) else 0.0
+        ended_at = (
+            span.ended_at
+            if (span.ended_at is not None and span.ended_at >= started_at)
+            else started_at
+        )
+        latency_ms = (
+            span.latency_ms
+            if (span.latency_ms is not None and span.latency_ms >= 0)
+            else 0.0
+        )
         parent_span_id = (
             span.parent_span_id if span.parent_span_id != span.span_id else None
         )
@@ -346,7 +359,9 @@ def _upsert_links(
     deduped: dict[tuple[str, str, str, str], tuple[str, str, str, str]] = {}
 
     for link in links:
-        trace_id = span_to_trace.get(link.from_span_id) or span_to_trace.get(link.to_span_id)
+        trace_id = span_to_trace.get(link.from_span_id) or span_to_trace.get(
+            link.to_span_id
+        )
         if not trace_id or link.from_span_id == link.to_span_id:
             continue
         relation = (
@@ -370,28 +385,3 @@ def _upsert_links(
         rows,
     )
     return len(rows)
-
-
-@router.post("/v1/ingest/batch", response_model=BatchIngestResponse)
-def ingest_batch(
-    payload: BatchIngestRequest,
-    project_id: Annotated[uuid.UUID, Depends(_resolve_project_id)],
-) -> BatchIngestResponse:
-    """Ingest a batch of traces, spans, and links idempotently within one transaction."""
-    try:
-        with _connect_db() as conn, conn.transaction(), conn.cursor() as cur:
-            traces_upserted = _upsert_traces(cur, project_id, payload.traces, payload.spans)
-            spans_upserted = _upsert_spans(cur, payload.spans)
-            links_upserted = _upsert_links(cur, payload.links, payload.spans)
-    except psycopg.Error as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Database ingestion failed",
-        ) from exc
-
-    return BatchIngestResponse(
-        status="ok",
-        traces_upserted=traces_upserted,
-        spans_upserted=spans_upserted,
-        links_upserted=links_upserted,
-    )
