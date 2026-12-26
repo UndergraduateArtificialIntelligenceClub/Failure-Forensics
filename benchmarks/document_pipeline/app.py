@@ -16,6 +16,13 @@ from typing import Any
 from failure_forensics import Forensics, InMemoryExporter
 
 from benchmarks.constants import WorkloadAKeys
+from benchmarks.document_pipeline.faults import (
+    DocumentFaultType,
+    apply_document_fault,
+    build_injected_fault,
+    write_injected_faults,
+)
+from benchmarks.schemas import InjectedFault
 
 DEFAULT_DATASET_PATH = (
     Path(__file__).resolve().parent.parent / "datasets" / "document_samples.json"
@@ -120,6 +127,8 @@ def summarize_text(cleaned_text: str) -> dict[str, Any]:
 def run_pipeline(
     doc_fixture: dict[str, Any],
     client: Forensics | None = None,
+    *,
+    fault: InjectedFault | None = None,
 ) -> dict[str, Any]:
     tracer = client or Forensics(
         project="document-benchmark",
@@ -136,26 +145,53 @@ def run_pipeline(
             input={"doc_id": doc_fixture.get("id"), "text": raw_text},
         ) as ext_span:
             ext_res = extract_text(raw_text)
+            if (
+                fault is not None
+                and fault.target_component_key == WorkloadAKeys.EXTRACTION.value
+            ):
+                ext_res = apply_document_fault(ext_res, fault)
             ext_span.set_output(ext_res)
 
         with tracer.span(
             "classify",
             type="custom",
             component=WorkloadAKeys.CLASSIFICATION.value,
-            input={"cleaned_text": ext_res["cleaned_text"]},
+            input={"cleaned_text": ext_res.get("cleaned_text")},
             inputs_from=[ext_span],
         ) as cls_span:
-            cls_res = classify_text(ext_res["cleaned_text"])
+            cleaned_text = ext_res["cleaned_text"]
+            if not isinstance(cleaned_text, str):
+                raise TypeError(
+                    "Expected 'cleaned_text' to be str, "
+                    f"got {type(cleaned_text).__name__}"
+                )
+            cls_res = classify_text(cleaned_text)
+            if (
+                fault is not None
+                and fault.target_component_key == WorkloadAKeys.CLASSIFICATION.value
+            ):
+                cls_res = apply_document_fault(cls_res, fault)
             cls_span.set_output(cls_res)
 
         with tracer.span(
             "summarize",
             type="custom",
             component=WorkloadAKeys.SUMMARIZATION.value,
-            input={"cleaned_text": ext_res["cleaned_text"]},
+            input={"cleaned_text": ext_res.get("cleaned_text")},
             inputs_from=[ext_span],
         ) as sum_span:
-            sum_res = summarize_text(ext_res["cleaned_text"])
+            cleaned_text = ext_res["cleaned_text"]
+            if not isinstance(cleaned_text, str):
+                raise TypeError(
+                    "Expected 'cleaned_text' to be str, "
+                    f"got {type(cleaned_text).__name__}"
+                )
+            sum_res = summarize_text(cleaned_text)
+            if (
+                fault is not None
+                and fault.target_component_key == WorkloadAKeys.SUMMARIZATION.value
+            ):
+                sum_res = apply_document_fault(sum_res, fault)
             sum_span.set_output(sum_res)
 
         return {
@@ -178,6 +214,7 @@ def run_benchmark(
     endpoint: str = DEFAULT_ENDPOINT,
     api_key: str | None = None,
     dry_run: bool = False,
+    fault: InjectedFault | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Run the instrumented document pipeline over a dataset and export traces."""
     with open(dataset_path, "r", encoding="utf-8") as f:
@@ -195,7 +232,26 @@ def run_benchmark(
         exporter=exporter,
     )
 
-    results = [run_pipeline(doc, client=client) for doc in docs]
+    results: list[dict[str, Any]] = []
+    for doc in docs:
+        try:
+            results.append(run_pipeline(doc, client=client, fault=fault))
+        except (KeyError, TypeError) as exc:
+            if fault is None:
+                raise
+            results.append(
+                {
+                    "doc_id": doc.get("id"),
+                    "status": "error",
+                    "error": {
+                        "type": type(exc).__name__,
+                        "message": str(exc),
+                    },
+                    "predicted_category": None,
+                    "generated_summary": None,
+                }
+            )
+
     traces = list(exporter.traces)
 
     if isinstance(exporter, HttpBatchExporter):
@@ -206,7 +262,9 @@ def run_benchmark(
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Run Benchmark A (Document Pipeline) with Failure Forensics instrumentation.",
+        description=(
+            "Run Benchmark A (Document Pipeline) with Failure Forensics instrumentation."
+        ),
     )
     parser.add_argument(
         "--dataset",
@@ -234,6 +292,25 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Run locally with InMemoryExporter without making HTTP requests.",
     )
+    parser.add_argument(
+        "--fault",
+        type=str,
+        choices=[fault_type.value for fault_type in DocumentFaultType],
+        default=None,
+        help="Optional synthetic fault type to inject into the document pipeline.",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=101,
+        help="Deterministic random seed for fault injection (default: 101).",
+    )
+    parser.add_argument(
+        "--fault-output",
+        type=Path,
+        default=None,
+        help="Optional output path to write generated InjectedFault JSON record(s).",
+    )
     return parser
 
 
@@ -241,12 +318,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
 
+    fault: InjectedFault | None = None
+    if args.fault is not None:
+        fault = build_injected_fault(args.fault, seed=args.seed)
+
     try:
         results, traces = run_benchmark(
             dataset_path=args.dataset,
             endpoint=args.endpoint,
             api_key=args.api_key,
             dry_run=args.dry_run,
+            fault=fault,
         )
     except urllib.error.URLError as exc:
         print(
@@ -255,6 +337,17 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
+
+    if fault is not None:
+        if args.fault_output is not None:
+            write_injected_faults([fault], args.fault_output)
+        print(
+            f"Injected fault: fault_id={fault.fault_id} "
+            f"expected_root_cause_component={fault.expected_root_cause_component} "
+            f"expected_failure_category={fault.expected_failure_category.value}"
+        )
+        if args.fault_output is not None:
+            print(f"Wrote InjectedFault record to {args.fault_output}")
 
     mode_msg = (
         "dry-run (in-memory only)" if args.dry_run else f"exported to {args.endpoint}"
@@ -265,6 +358,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"  - doc_id={result['doc_id']} "
             f"category={result['predicted_category']} "
+            f"status={trace.get('status')} "
             f"trace_id={trace['trace_id']} "
             f"spans={component_keys}"
         )
