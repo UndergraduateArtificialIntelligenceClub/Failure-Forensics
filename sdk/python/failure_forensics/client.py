@@ -1,13 +1,16 @@
 """SDK client for starting spans, decorating traced functions, and recording spans into the buffer."""
 
-
 import functools
-from typing import Any, Callable, Optional
 import uuid
+from collections.abc import Callable
+from typing import Any, ParamSpec, TypeVar
 
 from failure_forensics.context import get_current_parent_id
 from failure_forensics.models import Span, SpanType
 from failure_forensics.span import SpanContextManager
+
+P = ParamSpec("P")
+R = TypeVar("R")
 
 
 class Forensics:
@@ -17,8 +20,8 @@ class Forensics:
         self,
         project: str,
         api_key: str,
-        endpoint: Optional[str] = None,
-        default_attributes: Optional[dict[str, Any]] = None,
+        endpoint: str | None = None,
+        default_attributes: dict[str, Any] | None = None,
     ) -> None:
         self.project = project
         self.api_key = api_key
@@ -27,7 +30,7 @@ class Forensics:
             dict(default_attributes) if default_attributes else {}
         )
         self.buffer: list[Span] = []
-        self._active_trace_id: Optional[str] = None
+        self._active_trace_id: str | None = None
         self._trace_depth: int = 0
 
     def span(
@@ -35,21 +38,21 @@ class Forensics:
         name: str,
         span_type: SpanType | str = SpanType.CUSTOM,
         *,
-        trace_id: Optional[str] = None,
-        inputs_from: Optional[list[Any]] = None,
-        component_key: Optional[str] = None,
-        attributes: Optional[dict[str, Any]] = None,
-        model_provider: Optional[str] = None,
-        model_name: Optional[str] = None,
-        prompt_version: Optional[str] = None,
-        component_version: Optional[str] = None,
-        input_tokens: Optional[int] = None,
-        output_tokens: Optional[int] = None,
-        estimated_cost_usd: Optional[float] = None,
-        input_ref: Optional[str] = None,
-        output_ref: Optional[str] = None,
-        prompt_ref: Optional[str] = None,
-        raw_response_ref: Optional[str] = None,
+        trace_id: str | None = None,
+        inputs_from: list[Any] | None = None,
+        component_key: str | None = None,
+        attributes: dict[str, Any] | None = None,
+        model_provider: str | None = None,
+        model_name: str | None = None,
+        prompt_version: str | None = None,
+        component_version: str | None = None,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
+        estimated_cost_usd: float | None = None,
+        input_ref: str | None = None,
+        output_ref: str | None = None,
+        prompt_ref: str | None = None,
+        raw_response_ref: str | None = None,
     ) -> SpanContextManager:
         merged_attributes = dict(self.default_attributes)
         if attributes:
@@ -83,21 +86,22 @@ class Forensics:
 
     def trace(
         self,
-        name: Optional[str] = None,
+        name: str | None = None,
         span_type: SpanType | str = SpanType.AGENT,
         *,
-        component_key: Optional[str] = None,
-        attributes: Optional[dict[str, Any]] = None,
-    ) -> Callable:
-        def decorator(func: Callable) -> Callable:
+        component_key: str | None = None,
+        attributes: dict[str, Any] | None = None,
+    ) -> Callable[[Callable[P, R]], Callable[P, R]]:
+        def decorator(func: Callable[P, R]) -> Callable[P, R]:
             @functools.wraps(func)
-            def wrapper(*args: Any, **kwargs: Any) -> Any:
+            def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
                 span_name = name or func.__name__
                 started_new_trace = (
                     self._trace_depth == 0
                     and self._active_trace_id is None
                     and get_current_parent_id() is None
                 )
+                trace_id: str | None
                 if started_new_trace:
                     trace_id = uuid.uuid4().hex
                     self._active_trace_id = trace_id

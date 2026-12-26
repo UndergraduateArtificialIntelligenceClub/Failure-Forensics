@@ -12,7 +12,7 @@ from failure_forensics.models import SpanStatus
 from failure_forensics.span import SpanContextManager
 
 
-def test_nested_spans_get_correct_parent():
+def test_nested_spans_get_correct_parent() -> None:
     assert get_current_parent_id() is None
     with SpanContextManager("outer") as outer:
         assert get_current_parent_id() == outer.span_id
@@ -22,7 +22,7 @@ def test_nested_spans_get_correct_parent():
     assert get_current_parent_id() is None
 
 
-def test_inputs_from_creates_span_link():
+def test_inputs_from_creates_span_link() -> None:
     with SpanContextManager("producer") as producer:
         producer.set_output({"value": 1})
 
@@ -35,12 +35,11 @@ def test_inputs_from_creates_span_link():
     assert consumer.links[0].to_span_id == consumer.span_id
 
 
-def test_exception_recorded_as_error():
+def test_exception_recorded_as_error() -> None:
     client = Forensics(project="demo", api_key="test-key")
 
-    with pytest.raises(ValueError, match="boom"):
-        with client.span("failing_step"):
-            raise ValueError("boom")
+    with pytest.raises(ValueError, match="boom"), client.span("failing_step"):
+        raise ValueError("boom")
 
     assert len(client.buffer) == 1
     recorded = client.buffer[0]
@@ -50,7 +49,7 @@ def test_exception_recorded_as_error():
     assert recorded.error.message == "boom"
 
 
-def test_nested_trace_decorator_shares_trace_id():
+def test_nested_trace_decorator_shares_trace_id() -> None:
     client = Forensics(project="demo", api_key="test-key")
 
     @client.trace(name="child_fn")

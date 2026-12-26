@@ -1,9 +1,10 @@
 """Step recorder to assign ID's, record timing and errors and build Span models."""
 
-from datetime import datetime, timezone
 import time
-from typing import Any, Dict, List, Optional
 import uuid
+from datetime import UTC, datetime
+from types import TracebackType
+from typing import Any, Literal, Self
 
 from failure_forensics.context import get_current_parent_id, pop_span_id, push_span_id
 from failure_forensics.models import (
@@ -24,7 +25,7 @@ def _new_trace_id() -> str:
     return uuid.uuid4().hex
 
 
-def _extract_span_id(item: Any) -> Optional[str]:
+def _extract_span_id(item: Any) -> str | None:
     if isinstance(item, str):
         return item
     return getattr(item, "span_id", None)
@@ -37,58 +38,58 @@ class SpanContextManager:
         self,
         name: str,
         span_type: SpanType | str = SpanType.CUSTOM,
-        inputs_from: Optional[List[Any]] = None,
-        trace_id: Optional[str] = None,
-        client: Optional[Any] = None,
-        attributes: Optional[Dict[str, Any]] = None,
-        component_key: Optional[str] = None,
+        inputs_from: list[Any] | None = None,
+        trace_id: str | None = None,
+        client: Any | None = None,
+        attributes: dict[str, Any] | None = None,
+        component_key: str | None = None,
         input_data: Any = None,
-        input_ref: Optional[str] = None,
-        output_ref: Optional[str] = None,
-        prompt_ref: Optional[str] = None,
-        raw_response_ref: Optional[str] = None,
-        model_provider: Optional[str] = None,
-        model_name: Optional[str] = None,
-        prompt_version: Optional[str] = None,
-        component_version: Optional[str] = None,
-        input_tokens: Optional[int] = None,
-        output_tokens: Optional[int] = None,
-        estimated_cost_usd: Optional[float] = None,
+        input_ref: str | None = None,
+        output_ref: str | None = None,
+        prompt_ref: str | None = None,
+        raw_response_ref: str | None = None,
+        model_provider: str | None = None,
+        model_name: str | None = None,
+        prompt_version: str | None = None,
+        component_version: str | None = None,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
+        estimated_cost_usd: float | None = None,
     ) -> None:
         self.span_id: str = _new_span_id()
         self.trace_id: str = trace_id if trace_id is not None else _new_trace_id()
-        self.parent_span_id: Optional[str] = get_current_parent_id()
+        self.parent_span_id: str | None = get_current_parent_id()
         self.name: str = name
         self.type: SpanType = SpanType(span_type)
-        self.component_key: Optional[str] = component_key
-        self.client: Optional[Any] = client
+        self.component_key: str | None = component_key
+        self.client: Any | None = client
 
-        self._start_mono: Optional[float] = None
-        self._end_mono: Optional[float] = None
-        self.started_at: Optional[datetime] = None
-        self.ended_at: Optional[datetime] = None
+        self._start_mono: float | None = None
+        self._end_mono: float | None = None
+        self.started_at: datetime | None = None
+        self.ended_at: datetime | None = None
         self.latency_ms: float = 0.0
 
         self.status: SpanStatus = SpanStatus.OK
-        self.error: Optional[ErrorDetails] = None
+        self.error: ErrorDetails | None = None
 
         self.input: Any = input_data
         self.output: Any = None
-        self.input_ref: Optional[str] = input_ref
-        self.output_ref: Optional[str] = output_ref
-        self.prompt_ref: Optional[str] = prompt_ref
-        self.raw_response_ref: Optional[str] = raw_response_ref
+        self.input_ref: str | None = input_ref
+        self.output_ref: str | None = output_ref
+        self.prompt_ref: str | None = prompt_ref
+        self.raw_response_ref: str | None = raw_response_ref
 
-        self.model_provider: Optional[str] = model_provider
-        self.model_name: Optional[str] = model_name
-        self.prompt_version: Optional[str] = prompt_version
-        self.component_version: Optional[str] = component_version
-        self.input_tokens: Optional[int] = input_tokens
-        self.output_tokens: Optional[int] = output_tokens
-        self.estimated_cost_usd: Optional[float] = estimated_cost_usd
+        self.model_provider: str | None = model_provider
+        self.model_name: str | None = model_name
+        self.prompt_version: str | None = prompt_version
+        self.component_version: str | None = component_version
+        self.input_tokens: int | None = input_tokens
+        self.output_tokens: int | None = output_tokens
+        self.estimated_cost_usd: float | None = estimated_cost_usd
 
-        self.attributes: Dict[str, Any] = dict(attributes) if attributes else {}
-        self.links: List[SpanLink] = []
+        self.attributes: dict[str, Any] = dict(attributes) if attributes else {}
+        self.links: list[SpanLink] = []
 
         if inputs_from:
             for item in inputs_from:
@@ -105,15 +106,15 @@ class SpanContextManager:
     def set_genai_metadata(
         self,
         *,
-        system: Optional[str] = None,
-        model: Optional[str] = None,
-        input_tokens: Optional[int] = None,
-        output_tokens: Optional[int] = None,
-        cost_usd: Optional[float] = None,
-        prompt_version: Optional[str] = None,
-        component_version: Optional[str] = None,
-        input_ref: Optional[str] = None,
-        output_ref: Optional[str] = None,
+        system: str | None = None,
+        model: str | None = None,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
+        cost_usd: float | None = None,
+        prompt_version: str | None = None,
+        component_version: str | None = None,
+        input_ref: str | None = None,
+        output_ref: str | None = None,
     ) -> None:
         """Record GenAI and Failure Forensics metadata on both fields and attributes."""
         if system is not None:
@@ -150,10 +151,9 @@ class SpanContextManager:
 
     def to_model(self) -> Span:
         """Convert recorded span state into a validated models.Span instance."""
-        start_dt = self.started_at or datetime.now(timezone.utc)
+        start_dt = self.started_at or datetime.now(UTC)
         end_dt = self.ended_at or start_dt
-        if end_dt < start_dt:
-            end_dt = start_dt
+        end_dt = max(end_dt, start_dt)
 
         return Span(
             trace_id=self.trace_id,
@@ -183,15 +183,20 @@ class SpanContextManager:
             attributes=self.attributes,
         )
 
-    def __enter__(self) -> "SpanContextManager":
-        self.started_at = datetime.now(timezone.utc)
+    def __enter__(self) -> Self:
+        self.started_at = datetime.now(UTC)
         self._start_mono = time.perf_counter()
         push_span_id(self.span_id)
         return self
 
-    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> bool:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> Literal[False]:
         self._end_mono = time.perf_counter()
-        self.ended_at = datetime.now(timezone.utc)
+        self.ended_at = datetime.now(UTC)
         if self._start_mono is not None:
             self.latency_ms = max(0.0, (self._end_mono - self._start_mono) * 1000.0)
 
