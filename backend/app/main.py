@@ -12,6 +12,7 @@ from redis.exceptions import RedisError
 from redis.retry import Retry
 
 from app.config import Settings
+from app.projects import router as projects_router
 
 """ KAN-39: imports added for post v1/ingest/batch """
 import uuid
@@ -31,6 +32,7 @@ from app.ingest_models import BatchIngestRequest, BatchIngestResponse
 """ End of import list for KAN-39 """
 
 app = FastAPI(title="Failure Forensics API")
+app.include_router(projects_router)
 logger = logging.getLogger("failure_forensics")
 
 
