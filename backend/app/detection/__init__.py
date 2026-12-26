@@ -7,6 +7,11 @@ from app.detection.rules import (
     default_registry,
     evaluate_span,
 )
+from app.detection.schema_tool_rules import (
+    register_schema_and_tool_rules,
+    validate_json_schema,
+    validate_tool_error,
+)
 from app.detection.taxonomy import FailureCategory, FailureFamily
 
 __all__ = [
@@ -17,4 +22,7 @@ __all__ = [
     "ValidatorRegistry",
     "default_registry",
     "evaluate_span",
+    "register_schema_and_tool_rules",
+    "validate_json_schema",
+    "validate_tool_error",
 ]
