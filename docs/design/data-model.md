@@ -201,14 +201,15 @@ def ingest_batch(
 | Method | Endpoint | Purpose | Tier |
 |---|---|---|---|
 | POST | `/v1/projects` | Create project | MVP |
+| GET | `/v1/projects/{id}` | Project details and settings | MVP |
 | POST / DELETE | `/v1/projects/{id}/api-keys[/{key_id}]` | Create (shown once) or revoke key | MVP |
 | POST | `/v1/ingest/batch` | Idempotent upsert of traces, spans, links | MVP |
 | POST | `/v1/traces/{id}/complete` | Trigger assembly and detection | MVP |
-| GET | `/v1/traces`, `/v1/traces/{id}` | List / detail | MVP |
+| GET | `/v1/traces`, `/v1/traces/{id}` | List / detail with spans, links, signals | MVP |
 | POST | `/v1/traces/{id}/flags` | Flag a bad output | MVP |
 | POST | `/v1/traces/{id}/analyses` | Start forensic analysis job | MVP |
 | GET | `/v1/jobs/{id}` | Job status and progress | MVP |
-| GET | `/v1/diagnoses`, `/v1/diagnoses/{id}` | Failures list / diagnosis detail | MVP |
+| GET | `/v1/diagnoses`, `/v1/diagnoses/{id}` | Failures list / diagnosis detail with claims, evidence, roles | MVP |
 | POST | `/v1/diagnoses/{id}/feedback` | Confirm / correct / unsure | MVP |
 | POST | `/v1/eval-cases` | Create eval case | MVP |
 | GET, POST | `/v1/datasets` | List / create datasets | MVP |
