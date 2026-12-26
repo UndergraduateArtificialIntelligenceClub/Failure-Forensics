@@ -74,8 +74,9 @@ All numbers are first guesses. They get tuned on the dev split only ([KAN-117](h
 
 ### Step 1. Validate the trace
 
-- Index spans by ID. A span whose `parent_span_id` is missing stays in the trace, and the result records a warning.
-- If the links contain a cycle, drop the lowest-confidence edge in the cycle and record a warning. If the edges tie, drop the edge into the span that started first.
+- Index spans by ID. A span whose `parent_span_id` is missing stays in the trace as a top-level span, and the result records a warning.
+- Skip links that point from a span to itself or name a span that isn't in the trace, and record a warning. Merge duplicate links.
+- If the edges contain a cycle, drop the lowest-confidence edge in the cycle and record a warning. If the edges tie, drop the edge into the span that started first. Repeat until no cycle is left.
 - A trace with `status = incomplete` is still analysed, and the result records a warning.
 
 ### Step 2. Score each span
@@ -94,8 +95,10 @@ If a span has no fail/review signal and no operational error, one or more `pass`
 Nodes are spans. Edges run from producer to consumer.
 
 1. Every `SpanLink` with `relation = consumes_output_of` becomes an edge with confidence 1.0. `retries` and `follows` are not data flow and are skipped in v1.
-2. Fallback F1. For a span with no incoming edge, add an edge from the previous sibling under the same parent: the sibling that ended last before this span started. Confidence 0.5. The first child has no previous sibling and becomes a source.
-3. Fallback F2. For a span with children but no incoming edge from any child, add an edge from its last-ending child. Confidence 0.5. This connects the root span, whose output is the final answer, to the step that produced it.
+2. Fallback F1. For a span with no incoming link, add an edge from the previous sibling under the same parent: the sibling that ended last at or before this span started. Confidence 0.5. The first child, or a child that overlaps all earlier siblings, has no previous sibling and becomes a source. Top-level spans count as siblings of each other.
+3. Fallback F2. For a span with children but no incoming link from any child, add an edge from its last-ending child. Confidence 0.5. This connects the root span, whose output is the final answer, to the step that produced it.
+
+Both fallbacks are computed once, before cycles are broken. The code is in `backend/app/forensics/graph.py`, described under [Code](#code).
 
 ### Step 4. Pick the start node
 
@@ -183,6 +186,61 @@ Fixture `rag-06` is the same run without span links. Fallback edges rebuild the 
 KAN-59 ships first, before detectors exist. It uses the same steps with a simpler badness: `b(s)` is 1.0 for a span with status `error` or `timeout` or a user flag, and 0 otherwise. Every span has a value, so nothing is `unknown`.
 
 v0 finds operational failures (rag-04) and reports no failure on healthy traces (rag-05). On the semantic fixtures it returns `inconclusive`, because nothing errored. On doc-03 it gets the wrong answer: the exception is raised in summarization, but the cause is the extraction step's bad output. That is the case for v1.
+
+## Code
+
+### Data-flow graph (KAN-44)
+
+`backend/app/forensics/graph.py` builds the graph from steps 1 and 3. Everything after it in the algorithm walks this graph.
+
+```python
+from app.forensics.graph import build_data_flow_graph
+
+graph = build_data_flow_graph(spans, links)
+
+graph.ancestors(root_span_id)  # step 4: every span the failed output depends on
+graph.topological_order()      # step 5: producers first, ties broken by start time
+graph.producers(span_id)       # spans whose output span_id consumed
+graph.incoming(span_id)        # the same, as Edge objects with confidence and source
+graph.edge(producer, consumer) # one Edge, or None
+graph.has_fallback_edges       # feeds link_source in step 9
+graph.warnings                 # what the builder had to repair
+```
+
+**Inputs.** Any span objects with `span_id`, `parent_span_id`, `started_at` and `ended_at`, and any link objects with `from_span_id`, `to_span_id` and `relation`. The SDK contract models and the ingestion models fit as they are. Database rows use `id` instead of `span_id`, so wrap them in `SpanNode` (and links in `DataLink`). Timestamps must be all timezone-aware or all naive.
+
+**Edges.** Each `Edge` has a `producer`, a `consumer`, a `confidence` and a `source`:
+
+| `source` | Rule | Confidence |
+|---|---|---|
+| `link` | A recorded `consumes_output_of` link | 1.0 |
+| `sibling_order` | Fallback F1 | `fallback_confidence`, 0.5 by default |
+| `last_child` | Fallback F2 | `fallback_confidence` |
+
+`fallback_confidence` must be above 0 and below 1, so a fallback edge is always weaker than a link.
+
+**Repairs.** The builder fixes messy input instead of failing, and lists each fix in `graph.warnings`:
+
+| `code` | Cause | What happens |
+|---|---|---|
+| `missing_parent` | `parent_span_id` names a span that isn't in the trace | The span becomes top-level |
+| `self_link` | A link from a span to itself | The link is skipped |
+| `dangling_link` | A link names a span that isn't in the trace | The link is skipped |
+| `cycle_broken` | The edges form a cycle | The weakest edge is removed and kept in `graph.dropped_edges` |
+
+It raises `ValueError` only for input it can't order: duplicate span IDs, a span that ends before it starts, or a `fallback_confidence` out of range.
+
+**Guarantees.** The graph is always acyclic. The result doesn't depend on the order of the input spans or links. Duplicate links merge into one edge, and a repeated bad link gives one warning.
+
+**Cycle tie-break.** Remove the edge with the lowest confidence. On a tie, remove the edge into the span that started first, then the edge out of the span that started first.
+
+**Tests.** Run with `cd backend && pytest tests/test_forensics_graph*.py`.
+
+| File | What it checks |
+|---|---|
+| `test_forensics_graph.py` | One or more hand-built traces per rule: links, both fallbacks and their tie-breaks, repairs, cycles, queries, input types |
+| `test_forensics_graph_properties.py` | Nine properties on 400 seeded random traces: acyclic order, confidences, every valid link kept or dropped for a cycle, F1 and F2 applied exactly when the rules say, ancestor/descendant consistency, one warning per problem, and input-order independence. A last test fails if the generator stops producing any edge source or warning code. |
+| `test_forensics_graph_fixtures.py` | The nine RCA fixtures: clean graphs that reach the root, no fallback edges where links exist, and rag-06 rebuilt from fallbacks in the same order as rag-01 |
 
 ## Fixture traces
 
