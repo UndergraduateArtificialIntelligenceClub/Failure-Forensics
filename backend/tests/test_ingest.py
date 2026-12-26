@@ -10,7 +10,10 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
+from app.auth import require_ingestion_project
 from app.main import app
+
+AUTH_HEADERS = {"Authorization": "Bearer test-key"}
 
 
 @pytest.fixture
@@ -21,7 +24,11 @@ def client():
 
 @pytest.fixture
 def valid_project_id():
-    return str(uuid.uuid4())
+    """Stub API-key auth: any Bearer token resolves to this project (see test_ingest_postgres.py for the real check)."""
+    project_id = uuid.uuid4()
+    app.dependency_overrides[require_ingestion_project] = lambda: project_id
+    yield str(project_id)
+    app.dependency_overrides.pop(require_ingestion_project, None)
 
 
 @pytest.fixture
@@ -29,15 +36,15 @@ def valid_payload():
     return {
         "traces": [
             {
-                "trace_id": str(uuid.uuid4()),
+                "trace_id": uuid.uuid4().hex,
                 "name": "test-trace",
                 "status_code": "OK",
             }
         ],
         "spans": [
             {
-                "span_id": str(uuid.uuid4()),
-                "trace_id": str(uuid.uuid4()),
+                "span_id": uuid.uuid4().hex[:16],
+                "trace_id": uuid.uuid4().hex,
                 "name": "test-span",
                 "start_time": "2026-11-28T10:00:00Z",
                 "end_time": "2026-11-28T10:00:01Z",
@@ -48,7 +55,7 @@ def valid_payload():
 
 
 def test_ingest_batch_missing_auth_header(client, valid_payload):
-    """Rejects request with 401 when X-Project-Id header is missing."""
+    """Rejects request with 401 when no Bearer API key is sent."""
     response = client.post("/v1/ingest/batch", json=valid_payload)
     assert response.status_code == 401
 
@@ -59,7 +66,7 @@ def test_ingest_batch_invalid_payload(client, valid_project_id, monkeypatch):
         "app.main._connect_db",
         lambda: (_ for _ in ()).throw(AssertionError("DB should not be called on 422")),
     )
-    headers = {"X-Project-Id": valid_project_id}
+    headers = AUTH_HEADERS
     response = client.post(
         "/v1/ingest/batch",
         json={"traces": "not-a-list"},
@@ -86,7 +93,7 @@ def test_ingest_batch_success(client, valid_project_id, valid_payload, monkeypat
     monkeypatch.setattr("app.main._upsert_spans", lambda cur, spans: len(spans))
     monkeypatch.setattr("app.main._upsert_links", lambda cur, links, spans: len(links))
 
-    headers = {"X-Project-Id": valid_project_id}
+    headers = AUTH_HEADERS
     response = client.post("/v1/ingest/batch", json=valid_payload, headers=headers)
 
     assert response.status_code == 200
@@ -112,7 +119,7 @@ def test_ingest_batch_idempotency(client, valid_project_id, valid_payload, monke
     monkeypatch.setattr("app.main._upsert_spans", lambda cur, spans: len(spans))
     monkeypatch.setattr("app.main._upsert_links", lambda cur, links, spans: len(links))
 
-    headers = {"X-Project-Id": valid_project_id}
+    headers = AUTH_HEADERS
 
     # First ingestion
     response1 = client.post("/v1/ingest/batch", json=valid_payload, headers=headers)
@@ -144,8 +151,8 @@ def test_ingest_batch_spans_before_trace(client, valid_project_id, monkeypatch):
         "traces": [],
         "spans": [
             {
-                "span_id": str(uuid.uuid4()),
-                "trace_id": str(uuid.uuid4()),
+                "span_id": uuid.uuid4().hex[:16],
+                "trace_id": uuid.uuid4().hex,
                 "name": "early-span",
                 "start_time": "2026-11-28T10:00:00Z",
                 "end_time": "2026-11-28T10:00:01Z",
@@ -154,7 +161,7 @@ def test_ingest_batch_spans_before_trace(client, valid_project_id, monkeypatch):
         "links": [],
     }
 
-    headers = {"X-Project-Id": valid_project_id}
+    headers = AUTH_HEADERS
     response = client.post(
         "/v1/ingest/batch", json=out_of_order_payload, headers=headers
     )
@@ -175,10 +182,10 @@ def test_ingest_batch_performance_100_spans(client, valid_project_id, monkeypatc
     monkeypatch.setattr("app.main._upsert_spans", lambda cur, spans: 100)
     monkeypatch.setattr("app.main._upsert_links", lambda cur, links, spans: 0)
 
-    trace_id = str(uuid.uuid4())
+    trace_id = uuid.uuid4().hex
     spans = [
         {
-            "span_id": str(uuid.uuid4()),
+            "span_id": uuid.uuid4().hex[:16],
             "trace_id": trace_id,
             "name": f"span-{i}",
             "start_time": "2026-11-28T10:00:00Z",
@@ -192,7 +199,7 @@ def test_ingest_batch_performance_100_spans(client, valid_project_id, monkeypatc
         "links": [],
     }
 
-    headers = {"X-Project-Id": valid_project_id}
+    headers = AUTH_HEADERS
 
     start_time = time.perf_counter()
     response = client.post("/v1/ingest/batch", json=payload, headers=headers)
@@ -241,7 +248,7 @@ def test_ingest_batch_accepts_contract_nested_spans(
                 "spans": [
                     {
                         "trace_id": trace_id,
-                        "span_id": "s1",
+                        "span_id": "00000000000000a1",
                         "name": "extract",
                         "type": "tool",
                         "started_at": "2026-11-28T10:00:00Z",
@@ -250,7 +257,7 @@ def test_ingest_batch_accepts_contract_nested_spans(
                     },
                     {
                         # trace_id omitted: inherited from the enclosing trace
-                        "span_id": "s2",
+                        "span_id": "00000000000000a2",
                         "name": "summarize",
                         "type": "llm",
                         "started_at": "2026-11-28T10:00:01Z",
@@ -258,14 +265,17 @@ def test_ingest_batch_accepts_contract_nested_spans(
                         "latency_ms": 1000,
                     },
                 ],
-                "links": [{"from_span_id": "s1", "to_span_id": "s2"}],
+                "links": [
+                    {
+                        "from_span_id": "00000000000000a1",
+                        "to_span_id": "00000000000000a2",
+                    }
+                ],
             }
         ]
     }
 
-    response = client.post(
-        "/v1/ingest/batch", json=payload, headers={"X-Project-Id": valid_project_id}
-    )
+    response = client.post("/v1/ingest/batch", json=payload, headers=AUTH_HEADERS)
 
     assert response.status_code == 200
     data = response.json()
@@ -273,7 +283,10 @@ def test_ingest_batch_accepts_contract_nested_spans(
     assert data["links_upserted"] == 1
     assert data["accepted"] == 1
     assert data["trace_ids"] == [trace_id]
-    assert [s.span_id for s in seen["spans"]] == ["s1", "s2"]
+    assert [s.span_id for s in seen["spans"]] == [
+        "00000000000000a1",
+        "00000000000000a2",
+    ]
     assert all(s.trace_id == trace_id for s in seen["spans"])
 
 
@@ -282,12 +295,12 @@ def test_ingest_batch_rejects_nested_span_from_other_trace(client, valid_project
     payload = {
         "traces": [
             {
-                "trace_id": "t1",
-                "spans": [{"trace_id": "t2", "span_id": "s1", "name": "x"}],
+                "trace_id": "1" * 32,
+                "spans": [
+                    {"trace_id": "2" * 32, "span_id": "00000000000000a1", "name": "x"}
+                ],
             }
         ]
     }
-    response = client.post(
-        "/v1/ingest/batch", json=payload, headers={"X-Project-Id": valid_project_id}
-    )
+    response = client.post("/v1/ingest/batch", json=payload, headers=AUTH_HEADERS)
     assert response.status_code == 422

@@ -11,6 +11,7 @@ from redis.backoff import NoBackoff
 from redis.exceptions import RedisError
 from redis.retry import Retry
 
+from app.auth import require_ingestion_project
 from app.config import Settings
 from app.projects import router as projects_router
 
@@ -22,7 +23,6 @@ from fastapi import Depends, HTTPException, status
 
 from app.ingest import (
     _connect_db,
-    _resolve_project_id,
     _upsert_links,
     _upsert_spans,
     _upsert_traces,
@@ -103,7 +103,7 @@ def check_minio(settings: Settings) -> bool:
 @app.post("/v1/ingest/batch", response_model=BatchIngestResponse)
 def ingest_batch(
     payload: BatchIngestRequest,
-    project_id: Annotated[uuid.UUID, Depends(_resolve_project_id)],
+    project_id: Annotated[uuid.UUID, Depends(require_ingestion_project)],
 ) -> BatchIngestResponse:
     """Ingest a batch of traces, spans, and links idempotently within one transaction."""
     try:

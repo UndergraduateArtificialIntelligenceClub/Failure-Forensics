@@ -11,7 +11,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 import psycopg
-from fastapi import Header, HTTPException, status
 
 from app.config import Settings
 from app.ingest_models import (
@@ -36,22 +35,6 @@ def _connect_db() -> psycopg.Connection[Any]:
         user=settings.postgres_user,
         password=password,
     )
-
-
-def _resolve_project_id(x_project_id: str | None = Header(default=None)) -> uuid.UUID:
-    """Resolve and validate the project UUID (replace with API-key auth lookup when ready)."""
-    if not x_project_id:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing project context",
-        )
-    try:
-        return uuid.UUID(x_project_id)
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid project ID",
-        ) from exc
 
 
 def _upsert_traces(
